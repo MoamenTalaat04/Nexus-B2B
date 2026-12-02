@@ -105,9 +105,10 @@ async def test_full_onboarding_payload(client: AsyncClient, tenant: Tenant) -> N
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["website"] == "https://littlestars.example"
+    region_defaults = {"country": "Egypt", "lat": None, "lng": None, "radius_km": None}
     assert body["target_regions"] == [
-        {"governorate": "Cairo", "cities": ["Nasr City", "Heliopolis"]},
-        {"governorate": "Giza", "cities": []},
+        {**region_defaults, "governorate": "Cairo", "cities": ["Nasr City", "Heliopolis"]},
+        {**region_defaults, "governorate": "Giza", "cities": []},
     ]
     assert body["working_days"] == [0, 1, 6]
     assert body["quiet_hours_start"] == "09:30"
@@ -130,11 +131,12 @@ async def test_full_onboarding_payload(client: AsyncClient, tenant: Tenant) -> N
         {"score_threshold": 11},
         {"working_days": [7]},
         {"working_days": []},
-        {"language": "fr"},
+        {"language": "x"},
         {"tone": "rude"},
         {"autonomy_mode": "yolo"},
-        {"target_regions": [{"governorate": "Atlantis"}]},
-        {"target_regions": [{"governorate": "Cairo", "cities": ["Gotham"]}]},
+        {"target_regions": [{"governorate": ""}]},
+        {"target_regions": [{"governorate": "Cairo", "lat": 91}]},
+        {"target_regions": [{"governorate": "Cairo", "radius_km": 0}]},
         {"demo_whitelist": ["not a phone"]},
         {"demo_whitelist": [f"+20100000000{i}" for i in range(6)]},
         {"sequence_steps": []},
@@ -154,6 +156,25 @@ async def test_invalid_values_are_rejected(client: AsyncClient, tenant: Tenant, 
     resp = await put(client, tenant, body)
     assert resp.status_code == 422, (body, resp.text)
     assert resp.json()["error"]["code"] == "validation_error"
+
+
+async def test_worldwide_regions_and_languages_are_accepted(client: AsyncClient, tenant: Tenant) -> None:
+    resp = await put(
+        client,
+        tenant,
+        {
+            "language": "fr",
+            "target_regions": [
+                {"country": "Saudi Arabia", "governorate": "Riyadh", "cities": ["Olaya", "Olaya", " "]},
+                {"governorate": "Cairo", "lat": 30.05, "lng": 31.25, "radius_km": 5},
+            ],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["language"] == "fr"
+    assert body["target_regions"][0]["cities"] == ["Olaya"]
+    assert body["target_regions"][1]["radius_km"] == 5
 
 
 async def test_quiet_hours_checked_against_stored_values(client: AsyncClient, tenant: Tenant) -> None:
