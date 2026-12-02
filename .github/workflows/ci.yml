@@ -161,7 +161,6 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       USE_MOCK_ADAPTERS: "true"
       USE_MOCK_LLM: "true"
-      JWT_SECRET: ci-smoke-secret-at-least-32-bytes-long
       BACKEND_URL: http://127.0.0.1:8000
     steps:
       - uses: actions/checkout@v4
@@ -173,6 +172,8 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Throwaway JWT secret for this run
+        run: echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - name: Install and migrate
         run: |
           (cd backend && uv sync --locked && uv run alembic upgrade head)
