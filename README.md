@@ -28,6 +28,8 @@ The design follows the "B2B Growth Engine" reference architecture (intent data, 
 | [docs/plan/00-START-HERE.md](docs/plan/00-START-HERE.md) | Team plan: calendar, who does what, the task protocol, showcase list |
 | [docs/plan/tasks/](docs/plan/tasks/) | One file per member with ready-to-paste task prompts |
 | [docs/ai-dev-log.md](docs/ai-dev-log.md) | Log of every task built with a coding agent |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | **How to get a change in**: branches, pull requests, CI gates, releases |
+| [docs/CI_CD.md](docs/CI_CD.md) | CI gates, branch rules and automatic deployment to the server |
 
 ## Stack
 
@@ -153,11 +155,13 @@ docker-compose.yml Postgres 16 + Redis 7
 
 ## Contributing
 
+**Read [CONTRIBUTING.md](CONTRIBUTING.md) first.** In short:
+
 1. Pick up your task from `docs/plan/tasks/member-<letter>.md` and follow the protocol in `docs/plan/00-START-HERE.md` (section 4).
-2. Everyone pushes directly to `main`; there is no review gate. Start commit messages with the task id, e.g. `P2-3: lead scoring agent`.
-3. Before pushing: `uv run poe check` and `npm run check` must pass, then `git pull --rebase origin main`.
-4. CI runs both checks on every push to `main`. If it goes red after your push, fix it first.
-5. Contract changes (`docs/CONTRACTS.md`) are announced in the group chat and pushed as their own `contract:` commit.
+2. Nobody pushes to `main` or `develop`. Branch off `develop`, push your branch, and open a pull request into `develop`. Start commit messages with the task id, e.g. `P2-3: lead scoring agent`.
+3. A PR merges only when the **`CI gate`** check is green and a teammate approves it. Run `uv run poe check` and `npm run check` locally first.
+4. Releases are pull requests from `develop` into `main`. When CI passes on `main`, the server deploys it automatically ([docs/CI_CD.md](docs/CI_CD.md)).
+5. Contract changes (`docs/CONTRACTS.md`) are announced in the group chat and go in their own PR whose title starts with `contract:`.
 
 ## Responsible outreach
 
