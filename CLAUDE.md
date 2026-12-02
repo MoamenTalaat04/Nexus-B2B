@@ -98,6 +98,11 @@ Outreach and replies are written in **Egyptian Arabic** (unless the tenant choos
 - You end your session by summarizing: what you changed, how to test it manually, and what you did **not** finish.
 
 ## Git
-Everyone pushes directly to `main`; there is no review gate. Commit messages start with the task id (`P2-3: ...`).
-Before pushing: run the checks, then `git pull --rebase origin main`. Push small pieces often. Never force-push `main`.
-If CI on `main` is red after your push, fixing it comes first.
+**Never push to `main` or `develop`** (GitHub rejects it). Work on your own branch cut from `develop`, push that branch,
+and open a pull request **into `develop`**. It merges only when the `CI gate` check is green and a teammate approves.
+Only `develop` is ever merged into `main`, and `main` deploys itself to the server. See `CONTRIBUTING.md` and
+`docs/CI_CD.md`.
+Commit messages start with the task id (`P2-3: ...`). Before pushing your branch, run the checks and
+`python .github/scripts/arch_guard.py`; if `develop` moved, update your branch (`git pull --rebase origin develop`).
+Push small pieces often. Never force-push a branch someone else works on. Never edit `.github/` or `deploy/` to make
+a gate pass; fix the code instead. If CI on `develop` or `main` is red, fixing it comes first.

@@ -11,11 +11,18 @@ feature/xyz ──PR──▶ develop ──PR──▶ main ──────�
 
 | Branch | Direct push | Merged by | Required checks |
 | --- | --- | --- | --- |
-| `main` | blocked | pull request **from `develop` only** (merge commit) | `CI gate`, `Branch policy` |
-| `develop` | blocked | pull request from any work branch (squash or merge); branch must be up to date with `develop` | `CI gate` |
+| `main` | blocked | pull request **from `develop` only** (merge commit), 1 approval | `CI gate`, `Branch policy` |
+| `develop` | blocked | pull request from any work branch (squash or merge), 1 approval; branch must be up to date with `develop` | `CI gate` |
 
-Force-pushes and deleting either branch are blocked too. GitHub enforces these rules with **rulesets**
-(`.github/rulesets/*.json`), and the rules apply to admins as well.
+On both branches:
+- Force-pushes and deleting the branch are blocked.
+- An approval must come from someone other than the last person who pushed, and pushing new commits dismisses it.
+- Review conversations must be resolved before merging.
+- Changes to `.github/`, `deploy/`, `CLAUDE.md`, `docs/CONTRACTS.md` or this file need a **code-owner** approval
+  (`.github/CODEOWNERS`). Without this, a PR could edit `ci.yml` to skip the gates and still get a green check.
+
+GitHub enforces these rules with **rulesets** (`.github/rulesets/*.json`), and the rules apply to admins as well.
+The short version for contributors is in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Daily workflow (on your own machine)
 
@@ -26,9 +33,10 @@ git switch -c feature/short-name          # always branch off develop
 git push -u origin feature/short-name
 ```
 
-1. Open a pull request **into `develop`**. The CI gates run, and the PR can be merged only once `CI gate` is green and the
-   branch is up to date with `develop` (use "Update branch" if GitHub asks).
-2. To release, open a pull request **from `develop` into `main`**. `CI gate` and `Branch policy` must pass. Use
+1. Open a pull request **into `develop`**. The CI gates run, and the PR can be merged only once `CI gate` is green, a
+   teammate has approved, and the branch is up to date with `develop` (use "Update branch" if GitHub asks).
+2. To release, open a pull request **from `develop` into `main`**. `CI gate` and `Branch policy` must pass, and a
+   teammate must approve. Use
    **"Create a merge commit"** so `main` and `develop` keep the same history.
 3. The merge into `main` runs CI again on `main`. Once it passes, the server publishes the commit within about a minute.
 
@@ -46,6 +54,7 @@ Before opening a PR, run the main checks locally: `cd backend && uv run poe chec
 | Security | gitleaks finds no secrets anywhere in the git history; `pip-audit` finds no known vulnerabilities in Python deps; on PRs, dependency review blocks any **new** dependency with a high-severity advisory |
 | Architecture | `.github/scripts/arch_guard.py` enforces the CLAUDE.md rules: no LLM SDK imports outside `app/adapters/llm`, no direct `lead.status =`, and no **new** concrete-adapter imports in business code (the existing ones are listed in `R4_KNOWN`) |
 | Smoke test | the whole app boots: API `/api/v1/health` reports db and redis `ok`, the worker stays up, and the frontend serves `/` and proxies `/api/v1/health` |
+| Docker | the three production images build; the full `docker-compose.prod.yml` stack starts healthy; data is on the host disk and survives recreating the containers ([DOCKER.md](DOCKER.md)) |
 
 When a gate fails, the job log shows which step failed and why. Fix it on your branch and push; the checks re-run on
 their own.
@@ -62,9 +71,12 @@ The server pulls; GitHub never connects to it, so no secrets or open ports are n
 `deploy/deploy.sh`:
 
 1. refuses to run if the server checkout has edited tracked files, and takes a lock so only one deploy runs at a time;
-2. checks out the commit on `main`, runs `uv sync --locked`, `alembic upgrade head`, `npm ci` and `npm run build`;
-3. restarts `nexus-api`, `nexus-worker` and `nexus-frontend`, then health-checks `:8000/health` and `:3001`;
-4. **if anything fails it rolls the code back** to the previous commit, rebuilds and restarts. That commit is not
+2. checks out the commit on `main` and builds the Docker images (`nexus-backend`, `nexus-frontend`, `nexus-db`) tagged
+   with the commit;
+3. starts `db` and `redis`, runs `alembic upgrade head`, starts `api`, `worker` and `web`, then health-checks
+   `:8000/health` and `:3001` (see [DOCKER.md](DOCKER.md); data stays in `/var/lib/nexus` on the host);
+4. **if anything fails it rolls back**: it starts the previous release's images again (kept on the server, so no
+   rebuild) and checks out the previous commit. That commit is not
    retried; push a fix instead. Database migrations are not rolled back, so keep migrations backward compatible.
 
 | Task | Command (on the server) |
@@ -87,12 +99,15 @@ Never edit files in the server checkout. Changes reach the server only through `
 cd /var/www/html/Nexus-B2B && deploy/server-setup.sh
 ```
 
-This installs and enables the systemd units (`deploy/systemd/`) and starts the auto-publish timer.
+This creates the host data folders (`/var/lib/nexus`), allows the stack's subnet to reach WAHA through the firewall,
+and starts the auto-publish timer. A server still on the old host-process setup is switched once with
+`deploy/migrate-to-docker.sh` ([DOCKER.md](DOCKER.md)).
 
 ### On GitHub (repo **Settings**)
 
 1. **Rules → Rulesets → New ruleset → Import a ruleset.** Import `.github/rulesets/develop.json`, then
-   `.github/rulesets/main.json`.
+   `.github/rulesets/main.json`. If you imported an older version, delete it first, or edit it to match.
+   Everyone listed in `.github/CODEOWNERS` must have write access (Settings → Collaborators).
 2. **General → Pull Requests:** keep "Allow merge commits" enabled, because `develop → main` needs it.
 3. **Deploy keys:** the server's key (`~/.ssh/id_ed25519`) only needs **read** access. Turn off "Allow write access".
 
