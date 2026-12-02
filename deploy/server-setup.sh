@@ -1,41 +1,33 @@
 #!/usr/bin/env bash
 # One-time production server setup for CI/CD (idempotent; safe to re-run). Run on the server as `ubuntu`:
 #   deploy/server-setup.sh
-# 1. Installs/updates the systemd units in deploy/systemd and enables them.
-# 2. Creates the SSH key GitHub Actions uses to trigger deploys, locked to the forced command deploy/deploy.sh.
-# 3. Prints the values to store as GitHub "production" environment secrets.
+# Installs/updates the systemd units in deploy/systemd, enables the app services and starts the
+# auto-publish timer that deploys every CI-approved commit on `main` (deploy/autopublish.sh).
 set -Eeuo pipefail
 
 app_dir="/var/www/html/Nexus-B2B"
-key="${HOME}/.ssh/nexus_actions_deploy"
 
 echo "== systemd units"
-for unit in "$app_dir"/deploy/systemd/*.service; do
+for unit in "$app_dir"/deploy/systemd/*.service "$app_dir"/deploy/systemd/*.timer; do
   sudo install -m 644 "$unit" "/etc/systemd/system/$(basename "$unit")"
   echo "installed $(basename "$unit")"
 done
 sudo systemctl daemon-reload
 sudo systemctl enable nexus-api nexus-worker nexus-frontend >/dev/null
+sudo systemctl enable --now nexus-autopublish.timer >/dev/null
+echo "auto-publish timer: $(systemctl is-active nexus-autopublish.timer)"
 
-echo "== deploy key"
-install -m 700 -d "${HOME}/.ssh"
-if [[ ! -f "$key" ]]; then
-  ssh-keygen -t ed25519 -N "" -C "github-actions-deploy@nexus" -f "$key" -q
-  echo "created $key"
+# Earlier setups authorized an SSH key for a GitHub Actions push-deploy; auto-publish replaced it.
+old_key="${HOME}/.ssh/nexus_actions_deploy"
+if [[ -f "${old_key}.pub" ]]; then
+  pub="$(cut -d' ' -f1-2 "${old_key}.pub")"
+  if grep -qF "$pub" "${HOME}/.ssh/authorized_keys" 2>/dev/null; then
+    grep -vF "$pub" "${HOME}/.ssh/authorized_keys" > "${HOME}/.ssh/authorized_keys.tmp" || true
+    install -m 600 "${HOME}/.ssh/authorized_keys.tmp" "${HOME}/.ssh/authorized_keys"
+    rm -f "${HOME}/.ssh/authorized_keys.tmp"
+    echo "removed the old GitHub Actions deploy key from authorized_keys"
+  fi
+  rm -f "$old_key" "${old_key}.pub"
 fi
-touch "${HOME}/.ssh/authorized_keys"
-chmod 600 "${HOME}/.ssh/authorized_keys"
-pub="$(cat "${key}.pub")"
-if ! grep -qF "$pub" "${HOME}/.ssh/authorized_keys"; then
-  echo "command=\"${app_dir}/deploy/deploy.sh\",restrict ${pub}" >> "${HOME}/.ssh/authorized_keys"
-  echo "authorized the deploy key (forced command: deploy/deploy.sh)"
-fi
 
-cat <<INFO
-
-== GitHub secrets (repo Settings -> Environments -> production -> Environment secrets)
-DEPLOY_HOST        = $(curl -fsS -m 5 https://api.ipify.org 2>/dev/null || echo '<server public IP>')
-DEPLOY_USER        = $(whoami)
-DEPLOY_KNOWN_HOSTS = output of:  ssh-keyscan -t ed25519 <DEPLOY_HOST>   (run from your own machine)
-DEPLOY_SSH_KEY     = the whole private key:  cat ${key}
-INFO
+echo "done. Status: systemctl list-timers nexus-autopublish.timer ; logs: journalctl -u nexus-autopublish -f"
