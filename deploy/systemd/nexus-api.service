@@ -1,0 +1,15 @@
+[Unit]
+Description=NEXUS B2B FastAPI backend
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/var/www/html/Nexus-B2B/backend
+ExecStart=/var/www/html/Nexus-B2B/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -1,17 +1,26 @@
+# CI test gates. Every pull request into `develop` or `main` must pass the "CI gate" check
+# (made required by the branch rulesets, see docs/CI_CD.md) before it can be merged.
 name: CI
 
 on:
   pull_request:
+    branches: [develop, main]
   push:
-    branches: [main]
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   backend:
+    name: Backend (lint, types, migrations, tests)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: backend
@@ -40,12 +49,25 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - run: uv sync --locked
-      - run: uv run poe migrate
-      - run: uv run poe check
+      - name: Install dependencies (lockfile must be up to date)
+        run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check .
+      - name: Formatting
+        run: uv run ruff format --check .
+      - name: Type-check
+        run: uv run mypy app
+      - name: Migrations apply on an empty database
+        run: uv run alembic upgrade head
+      - name: Models and migrations are in sync
+        run: uv run alembic check
+      - name: Tests
+        run: uv run pytest -q
 
   frontend:
+    name: Frontend (lint, types, tests, build)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
@@ -56,6 +78,28 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-      - run: npm run check
-      - run: npm run build
+      - name: Install dependencies (lockfile must be up to date)
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Type-check
+        run: npm run typecheck
+      - name: Tests
+        run: npm run test
+      - name: Production build
+        run: npm run build
+
+  # One stable check name for the branch rulesets to require, whatever jobs are added above.
+  gate:
+    name: CI gate
+    if: always()
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: All gates passed
+        run: |
+          echo "backend:  ${{ needs.backend.result }}"
+          echo "frontend: ${{ needs.frontend.result }}"
+          test "${{ needs.backend.result }}" = "success"
+          test "${{ needs.frontend.result }}" = "success"
