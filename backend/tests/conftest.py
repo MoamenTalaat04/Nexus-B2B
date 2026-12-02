@@ -52,6 +52,21 @@ async def _ensure_test_database() -> None:
         await conn.close()
 
 
+@pytest.fixture(autouse=True)
+def _no_db_llm_providers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never use Super-Admin LLM providers from the dev database: unit tests must not call real models.
+
+    `get_active_llm_targets` opens its own session on the dev DB (not the rolled-back test DB), so any
+    provider configured there would otherwise override the fake/mock provider a test installs.
+    """
+    from app.agents import llm
+
+    async def _none() -> list[object]:
+        return []
+
+    monkeypatch.setattr(llm, "get_active_llm_targets", _none)
+
+
 @pytest.fixture(scope="session")
 async def engine() -> AsyncIterator[AsyncEngine]:
     await _ensure_test_database()
