@@ -233,3 +233,17 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - Setup checklist for the next run: (1) cloudflared tunnel → set the callback URL in Meta (it changes every run);
   (2) the app must be in `GET /<WABA_ID>/subscribed_apps`; (3) field `messages` subscribed; (4) run the API with
   `USE_MOCK_ADAPTERS=false`.
+
+### WhatsApp-only channels — Moamen Talaat (with Claude Code) — 2026-12-03
+- Decision (owner): leads are messaged **only on WhatsApp**; Telegram is removed entirely (lead channel and owner
+  alerts), as are email, Facebook Messenger, Instagram DM, X DMs and phone calls. Owner alerts stay in-app.
+- Backend: `ChannelType` = whatsapp only; deleted the email/social/telegram/voice adapters, the Notifier interface and
+  `api/telegram.py`; channels API lists/accepts WhatsApp only (others → 422). Migration 0012 deletes non-WhatsApp
+  channel rows, narrows the CHECK constraints and drops the telegram columns. Mock API updated.
+- Kept on purpose: Facebook/Instagram/X as lead *search sources* and email/social links as *contact info* (not channels).
+- Frontend: Channels settings is a single WhatsApp card (QR or Cloud API); Telegram alerts card, voice demo and email
+  OAuth removed; billing, navigation and marketing copy updated.
+- Self-check: migration run on a copy of the real DB (telegram connection removed, 52 WhatsApp messages kept, a
+  telegram row is now rejected); `poe check` 717 passed; frontend lint/typecheck clean; new `tests/test_whatsapp_only.py`.
+- Contract change announced to the team: `docs/CONTRACTS.md` (ChannelType, business_settings, notifications, Notifier,
+  routes, env vars) in its own `contract:` commit.

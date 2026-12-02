@@ -37,7 +37,6 @@ class Notification(UUIDPkMixin, TimestampMixin, TenantMixin, Base):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    telegram_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class LearnedInsight(UUIDPkMixin, TimestampMixin, TenantMixin, Base):

@@ -23,7 +23,6 @@ class NotificationOut(BaseModel):
     title: str
     body: str
     read_at: datetime | None
-    telegram_sent_at: datetime | None
     created_at: datetime
 
 
@@ -56,7 +55,6 @@ async def list_notifications(
                 title=n.title,
                 body=n.body,
                 read_at=n.read_at,
-                telegram_sent_at=n.telegram_sent_at,
                 created_at=n.created_at,
             )
             for n in paged
@@ -84,7 +82,6 @@ async def mark_read(
         title=n.title,
         body=n.body,
         read_at=n.read_at,
-        telegram_sent_at=n.telegram_sent_at,
         created_at=n.created_at,
     )
 

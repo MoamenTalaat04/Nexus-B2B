@@ -12,7 +12,6 @@ from app.adapters import registry
 from app.adapters.base import InboundMessage, RegionFilter
 from app.adapters.channels.mock import MockChannel, MockChannelAdapter, simulate_inbound, simulate_status
 from app.adapters.enrichment.mock import MockEnricher
-from app.adapters.notify.mock import MockNotifier
 from app.adapters.search.mock import MockSearchSource
 from app.models.enums import ChannelType
 
@@ -69,14 +68,6 @@ async def test_mock_enricher_is_deterministic() -> None:
     assert all(candidate.value.startswith("+20") for candidate in first)
 
 
-async def test_mock_notifier_records_notifications() -> None:
-    MockNotifier.reset()
-    notifier = MockNotifier()
-    assert await notifier.notify(chat_id="123", text="Hot lead")
-    assert MockNotifier.notifications[-1].chat_id == "123"
-    assert MockNotifier.notifications[-1].text == "Hot lead"
-
-
 async def test_mock_channel_send_inbound_and_status_round_trip() -> None:
     MockChannelAdapter.reset()
     channel = MockChannelAdapter(phone_number_id="mock-phone-id")
@@ -115,14 +106,12 @@ def test_registry_returns_mocks_in_mock_mode() -> None:
     assert registry.settings.USE_MOCK_ADAPTERS is True
     assert isinstance(registry.get_search_source(), MockSearchSource)
     assert all(isinstance(item, MockEnricher) for item in registry.get_enrichers())
-    assert isinstance(registry.get_notifier(), MockNotifier)
 
 
 def test_registry_real_mode_names_missing_tasks() -> None:
     with patch.object(registry.settings, "USE_MOCK_ADAPTERS", False):
         names = sorted(type(item).__name__ for item in registry.get_enrichers())  # P3-1 landed
         assert names == ["PlacesContactsEnricher", "WebsiteCrawlerEnricher"]
-        assert type(registry.get_notifier()).__name__ == "TelegramNotifier"  # P4-2 landed
 
 
 def test_registry_real_search_missing_module_is_clear() -> None:

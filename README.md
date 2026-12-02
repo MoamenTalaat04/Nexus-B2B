@@ -11,7 +11,7 @@ The owner signs up, uploads a few files about the business, answers a short onbo
 5. **Reaches out on WhatsApp** with a personalized first message (human approval by default).
 6. **Holds the conversation**, answering from the company's own knowledge.
 7. **Classifies every reply**: interested, not interested, wants an offer, wants management, later, wrong contact, or opt-out.
-8. **Escalates hot leads** to the owner on Telegram.
+8. **Escalates hot leads** to the owner in the dashboard (notification bell).
 9. **Logs everything** in a built-in CRM with reports, and learns from won and lost deals.
 
 The design follows the "B2B Growth Engine" reference architecture (intent data, enrichment, an LLM, a database, BI, outreach tools, and a CRM). The difference is that everything is one product and every external dependency sits behind a replaceable adapter.
@@ -42,7 +42,7 @@ The design follows the "B2B Growth Engine" reference architecture (intent data, 
 | LLM | Provider-neutral adapter (any OpenAI-compatible API). Development uses a free tier; a "smart" model for reasoning and a "fast" model for bulk work, both set in `.env` |
 | Lead source | Google Places API (New) |
 | Outreach channel | WhatsApp Cloud API (official) |
-| Owner notifications | Telegram bot |
+| Owner notifications | In-app (dashboard notifications) |
 | Tooling | uv + poethepoet (backend), npm (frontend), GitHub Actions CI |
 
 ## Quickstart

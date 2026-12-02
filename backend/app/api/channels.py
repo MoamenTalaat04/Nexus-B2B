@@ -11,13 +11,10 @@ The access token is stored encrypted (app.core.crypto) and is never returned. On
 """
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, Literal
-from urllib.parse import urlencode
 
-import jwt
-from fastapi import APIRouter, Depends, Query
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -198,15 +195,7 @@ async def sync_templates(session: AsyncSession, tenant_id: uuid.UUID) -> list[Me
 # ---------------------------------------------------------------------------------------------- routes
 
 
-ORDERED_CHANNELS = (
-    ChannelType.WHATSAPP,
-    ChannelType.TELEGRAM,
-    ChannelType.FACEBOOK,
-    ChannelType.INSTAGRAM,
-    ChannelType.TWITTER,
-    ChannelType.EMAIL,
-    ChannelType.PHONE,
-)
+ORDERED_CHANNELS = (ChannelType.WHATSAPP,)  # WhatsApp is the only messaging channel
 
 
 class AuthorizeChannelIn(BaseModel):
@@ -257,7 +246,7 @@ async def authorize_channel(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> ChannelOut:
-    """Connect/authorize any communication channel for this tenant."""
+    """Connect/authorize the tenant's WhatsApp (Cloud API credentials or the QR-linked session)."""
     _owner(user)
     row = (
         await session.execute(
@@ -287,14 +276,6 @@ async def authorize_channel(
         except CryptoError as exc:
             raise AppError("encryption_not_configured", str(exc), 500) from exc
 
-    if channel == ChannelType.TELEGRAM and body.secrets.get("token"):
-        from app.adapters.channels.telegram_channel import TelegramChannelAdapter
-
-        ok, detail = await TelegramChannelAdapter(bot_token=str(body.secrets["token"])).check_connection()
-        if not ok:
-            raise AppError("telegram_invalid_token", f"Telegram verification failed: {detail}", 400)
-        config["account_label"] = detail
-
     row.config = config
     row.status = "connected"
     row.last_error = None
@@ -302,151 +283,6 @@ async def authorize_channel(
     await session.commit()
     await session.refresh(row)
     return await _channel_out(session, user.tenant_id, row, channel_name=channel.value)
-
-
-EMAIL_OAUTH_CONNECTIONS = {
-    "google": ("google-oauth2", "google_gmail", "https://mail.google.com/"),
-    "microsoft": ("windowslive", "microsoft_outlook", "Mail.Send offline_access"),
-}
-
-
-@router.get("/email/oauth/{provider}")
-async def start_email_oauth(
-    provider: Literal["google", "microsoft"],
-    user: CurrentUser = Depends(get_current_user),
-) -> RedirectResponse:
-    """Start Auth0 OAuth consent popup for connecting Gmail or Microsoft Outlook."""
-    from app.core.security import is_auth0_configured
-
-    _owner(user)
-    if not is_auth0_configured():
-        raise AppError("auth0_not_configured", "Auth0 credentials are not configured in .env.", 503)
-
-    connection, provider_key, conn_scope = EMAIL_OAUTH_CONNECTIONS[provider]
-    state = jwt.encode(
-        {
-            "tenant_id": str(user.tenant_id),
-            "user_id": str(user.user_id),
-            "provider": provider_key,
-            "exp": datetime.now(UTC) + timedelta(minutes=10),
-        },
-        app_settings.JWT_SECRET,
-        algorithm="HS256",
-    )
-    callback_url = f"{app_settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/channels/email/oauth/callback"
-    params = urlencode(
-        {
-            "response_type": "code",
-            "client_id": app_settings.AUTH0_CLIENT_ID,
-            "redirect_uri": callback_url,
-            "scope": "openid profile email offline_access",
-            "connection": connection,
-            "connection_scope": conn_scope,
-            "access_type": "offline",
-            "prompt": "consent",
-            "state": state,
-        }
-    )
-    return RedirectResponse(url=f"https://{app_settings.AUTH0_DOMAIN}/authorize?{params}", status_code=302)
-
-
-@router.get("/email/oauth/callback", response_class=HTMLResponse)
-async def email_oauth_callback(
-    code: str = Query(...),
-    state: str = Query(...),
-    session: AsyncSession = Depends(get_session),
-) -> HTMLResponse:
-    """Complete Auth0 Email OAuth popup and notify parent window via postMessage."""
-    from app.core.security import auth0_exchange_code_with_tokens
-
-    try:
-        claims = jwt.decode(state, app_settings.JWT_SECRET, algorithms=["HS256"])
-        tenant_id = uuid.UUID(claims["tenant_id"])
-        provider_key = str(claims["provider"])
-    except Exception as exc:
-        raise AppError("invalid_state", "Invalid or expired OAuth state.", 400) from exc
-
-    callback_url = f"{app_settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/channels/email/oauth/callback"
-    tokens, userinfo = await auth0_exchange_code_with_tokens(code=code, redirect_uri=callback_url)
-    email = str(userinfo.get("email") or userinfo.get("name") or "connected-email")
-
-    row = (
-        await session.execute(
-            select(ChannelConnection).where(
-                ChannelConnection.tenant_id == tenant_id,
-                ChannelConnection.channel == ChannelType.EMAIL.value,
-            )
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        row = ChannelConnection(tenant_id=tenant_id, channel=ChannelType.EMAIL.value)
-        session.add(row)
-
-    row.config = {
-        "provider": provider_key,
-        "account_label": email,
-        "auth_mode": "auth0_oauth",
-    }
-    row.secrets_encrypted = encrypt_json(
-        {
-            "access_token": tokens.get("access_token"),
-            "refresh_token": tokens.get("refresh_token"),
-        }
-    )
-    row.status = "connected"
-    row.last_error = None
-    row.last_checked_at = datetime.now(UTC)
-    await session.commit()
-
-    return HTMLResponse(
-        content=f"""<!doctype html>
-<html><body style="font-family:sans-serif;text-align:center;padding:40px;">
-<h3>Email Connected ({email})</h3>
-<p>You can close this window.</p>
-<script>
-if (window.opener) {{
-  window.opener.postMessage({{ type: "nexus:channel-authorized", channel: "email", email: {email!r} }}, "*");
-}}
-window.close();
-</script>
-</body></html>"""
-    )
-
-
-@router.get("/{channel}/oauth-info")
-async def channel_oauth_info(
-    channel: Literal["facebook", "instagram", "twitter"],
-    user: CurrentUser = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Return OAuth authorize URL when developer app keys are set, or clear limitation details."""
-    _owner(user)
-    if channel in ("facebook", "instagram"):
-        if app_settings.META_APP_ID:
-            scope = (
-                "pages_messaging,pages_manage_metadata"
-                if channel == "facebook"
-                else "instagram_basic,instagram_manage_messages"
-            )
-            redirect_uri = (
-                f"{app_settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/channels/{channel}/oauth/callback"
-            )
-            query = urlencode(
-                {"client_id": app_settings.META_APP_ID, "redirect_uri": redirect_uri, "scope": scope}
-            )
-            url = f"https://www.facebook.com/v20.0/dialog/oauth?{query}"
-            return {"configured": True, "auth_url": url}
-        return {
-            "configured": False,
-            "limitation": "Meta OAuth popup requires META_APP_ID & META_APP_SECRET in .env plus Meta App "
-            "Review for external pages.",
-        }
-    if app_settings.TWITTER_CLIENT_ID:
-        return {"configured": True, "auth_url": ""}
-    return {
-        "configured": False,
-        "limitation": "X (Twitter) DM API requires TWITTER_CLIENT_ID & paid X API Basic+ tier (Free tier "
-        "blocks DMs).",
-    }
 
 
 @router.delete("/{channel}", response_model=ChannelOut)

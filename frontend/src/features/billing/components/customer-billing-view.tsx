@@ -3,16 +3,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
-  Camera,
   Check,
   CreditCard,
   ExternalLink,
   Layers,
-  Mail,
   MapPin,
   MessageCircle,
   Plus,
-  Send,
   Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -37,11 +34,8 @@ import { cn } from "@/lib/utils";
 type SubscriptionTab = "plan" | "billing" | "invoices";
 
 const CHANNELS: Array<{ id: ChannelBundle; label: string; icon: typeof Layers; multiplier: number }> = [
-  { id: "omnichannel", label: "Omnichannel", icon: Layers, multiplier: 1 },
-  { id: "whatsapp", label: "WhatsApp", icon: MessageCircle, multiplier: 0.7 },
-  { id: "telegram", label: "Telegram", icon: Send, multiplier: 0.55 },
-  { id: "instagram", label: "Instagram", icon: Camera, multiplier: 0.65 },
-  { id: "email", label: "Email", icon: Mail, multiplier: 0.5 },
+  // WhatsApp is the only messaging channel, so it is the whole product (full base price).
+  { id: "whatsapp", label: "WhatsApp", icon: MessageCircle, multiplier: 1 },
 ];
 
 const PLANS = [
@@ -77,7 +71,7 @@ const PLANS = [
     features: [
       "Everything in Starter",
       "Autonomous AI Reply Agent",
-      "Telegram hot-lead escalation",
+      "Hot-lead alerts in the dashboard",
       "Cost & conversion analytics",
     ],
     recommended: true,
@@ -156,7 +150,7 @@ const SANDBOX_GATEWAYS: Array<{
 
 export function CustomerBillingView() {
   const [subTab, setSubTab] = useState<SubscriptionTab>("plan");
-  const [channel, setChannel] = useState<ChannelBundle>("omnichannel");
+  const [channel, setChannel] = useState<ChannelBundle>("whatsapp");
   const [cycle, setCycle] = useState<BillingCycle>("monthly");
   const [billing, setBilling] = useState<TenantBillingRecord | null>(null);
   const [notice, setNotice] = useState<string | null>(null);

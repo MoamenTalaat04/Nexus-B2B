@@ -219,7 +219,6 @@ def populate_seed_data(store: MockStore) -> None:
         score_threshold=6,
         demo_mode=True,
         demo_whitelist=["+201000009901", "+201000009902"],
-        telegram_chat_id="987654321",
         onboarding_completed=True,
         updated_at=_ts(-2),
     )
@@ -1520,7 +1519,6 @@ def populate_seed_data(store: MockStore) -> None:
             body=body,
             lead_id=lid,
             read_at=_ts(d_off, 2) if is_read else None,
-            telegram_sent_at=_ts(d_off, 1),
             created_at=_ts(d_off, 1),
         )
 
