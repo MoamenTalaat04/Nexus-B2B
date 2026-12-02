@@ -11,11 +11,18 @@ feature/xyz ──PR──▶ develop ──PR──▶ main ──────�
 
 | Branch | Direct push | Merged by | Required checks |
 | --- | --- | --- | --- |
-| `main` | blocked | pull request **from `develop` only** (merge commit) | `CI gate`, `Branch policy` |
-| `develop` | blocked | pull request from any work branch (squash or merge); branch must be up to date with `develop` | `CI gate` |
+| `main` | blocked | pull request **from `develop` only** (merge commit), 1 approval | `CI gate`, `Branch policy` |
+| `develop` | blocked | pull request from any work branch (squash or merge), 1 approval; branch must be up to date with `develop` | `CI gate` |
 
-Force-pushes and deleting either branch are blocked too. GitHub enforces these rules with **rulesets**
-(`.github/rulesets/*.json`), and the rules apply to admins as well.
+On both branches:
+- Force-pushes and deleting the branch are blocked.
+- An approval must come from someone other than the last person who pushed, and pushing new commits dismisses it.
+- Review conversations must be resolved before merging.
+- Changes to `.github/`, `deploy/`, `CLAUDE.md`, `docs/CONTRACTS.md` or this file need a **code-owner** approval
+  (`.github/CODEOWNERS`). Without this, a PR could edit `ci.yml` to skip the gates and still get a green check.
+
+GitHub enforces these rules with **rulesets** (`.github/rulesets/*.json`), and the rules apply to admins as well.
+The short version for contributors is in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Daily workflow (on your own machine)
 
@@ -26,9 +33,10 @@ git switch -c feature/short-name          # always branch off develop
 git push -u origin feature/short-name
 ```
 
-1. Open a pull request **into `develop`**. The CI gates run, and the PR can be merged only once `CI gate` is green and the
-   branch is up to date with `develop` (use "Update branch" if GitHub asks).
-2. To release, open a pull request **from `develop` into `main`**. `CI gate` and `Branch policy` must pass. Use
+1. Open a pull request **into `develop`**. The CI gates run, and the PR can be merged only once `CI gate` is green, a
+   teammate has approved, and the branch is up to date with `develop` (use "Update branch" if GitHub asks).
+2. To release, open a pull request **from `develop` into `main`**. `CI gate` and `Branch policy` must pass, and a
+   teammate must approve. Use
    **"Create a merge commit"** so `main` and `develop` keep the same history.
 3. The merge into `main` runs CI again on `main`. Once it passes, the server publishes the commit within about a minute.
 
@@ -98,7 +106,8 @@ and starts the auto-publish timer. A server still on the old host-process setup 
 ### On GitHub (repo **Settings**)
 
 1. **Rules → Rulesets → New ruleset → Import a ruleset.** Import `.github/rulesets/develop.json`, then
-   `.github/rulesets/main.json`.
+   `.github/rulesets/main.json`. If you imported an older version, delete it first, or edit it to match.
+   Everyone listed in `.github/CODEOWNERS` must have write access (Settings → Collaborators).
 2. **General → Pull Requests:** keep "Allow merge commits" enabled, because `develop → main` needs it.
 3. **Deploy keys:** the server's key (`~/.ssh/id_ed25519`) only needs **read** access. Turn off "Allow write access".
 

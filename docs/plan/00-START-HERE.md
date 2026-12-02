@@ -50,9 +50,10 @@ Each pipeline ends with a **30-minute "slice demo" call**. This is the one momen
 
 1. **Vertical slices.** Nobody is "the frontend person" or "the AI person". Every member touches backend, frontend, and LLM work.
 2. **Contracts first.** `docs/CONTRACTS.md` defines the DB tables, enums, adapter interfaces, the LLM wrapper, and API routes **before** any code exists. Four agents working in parallel stay compatible because they all build against the same contract.
-3. **Everyone pushes their own work; no review gate.** Each person is responsible for their own task: the tests, the
-   self-check, and a green CI after pushing. If someone gets stuck or sick, anyone can continue the task from the same
-   prompt plus whatever the owner already pushed, so **push at least once a day**.
+3. **Everyone owns their task, and every change goes through a pull request.** Each person is responsible for their own
+   task: the tests, the self-check, and a green `CI gate` on their PR. If someone gets stuck or sick, anyone can
+   continue the task from the same prompt plus whatever the owner already pushed to their branch, so **push your branch
+   at least once a day**.
 4. **Mocks from Day 1.** `USE_MOCK_ADAPTERS=true` gives fake Google, fake WhatsApp, and fake LLM, so no one waits on someone else's task or on Meta/Google approvals.
 5. **Each task lists the files it owns.** Agents are told not to edit files owned by another in-flight task. This avoids merge hell.
 6. **Small tasks.** Nothing should take more than about 2–3 days. If it does, split it and tell the team.
@@ -63,19 +64,21 @@ Each pipeline ends with a **30-minute "slice demo" call**. This is the one momen
 
 Follow this exactly. It is also part of our "agentic engineering" story for the discussion.
 
-1. `git checkout main && git pull`.
+1. `git switch develop && git pull`, then create your branch: `git switch -c feature/<task-id>-<short-name>`.
 2. Open Claude Code in the **repo root**. `CLAUDE.md` loads automatically.
 3. **Use plan mode.** Paste the task's prompt block (the part between `~~~text` fences). Read the plan the agent proposes. Correct it if it misreads the contract, then approve.
 4. Let it implement. It must write tests and run `uv run poe check` (backend) and `npm run check` (frontend).
 5. Ask the agent: *"Review your diff against CLAUDE.md and docs/CONTRACTS.md and list any violations"* (or run `/code-review`). Fix what it finds. Then do the task's **self-check** yourself.
 6. Append your entry to `docs/ai-dev-log.md` (template inside). **Don't skip this.** We will use it in the presentation.
-7. Push to `main`: commit with a message that starts with the task id (`P2-3: lead scoring agent`), then
-   `git pull --rebase origin main`, re-run the checks if other people's changes came in, and `git push origin main`.
-   Push small pieces as you go, at least once a day.
-8. Watch the CI run on GitHub after you push. **If `main` goes red, whoever pushed last fixes it before anything else.**
+7. Commit with a message that starts with the task id (`P2-3: lead scoring agent`) and push **your branch**
+   (`git push -u origin <branch>`). Push small pieces as you go, at least once a day. Never push to `main` or `develop`;
+   GitHub rejects it.
+8. Open a pull request **into `develop`**. It merges when `CI gate` is green and a teammate approves it. If `develop`
+   moved, click **Update branch**. Releases to `main` are separate `develop` → `main` PRs, and `main` deploys itself
+   (see `CONTRIBUTING.md`). **If `develop` or `main` goes red, whoever merged last fixes it before anything else.**
 
 **Rules for agents (enforced through CLAUDE.md):**
-- Never change `docs/CONTRACTS.md` silently. Announce a contract change in the group chat first, then push it as its own small commit whose message starts with `contract:`.
+- Never change `docs/CONTRACTS.md` silently. Announce a contract change in the group chat first, then open it as its own small PR whose title starts with `contract:`.
 - Never commit secrets. Never call real external APIs in unit tests.
 - Never send WhatsApp messages to real businesses during development. `DEMO_MODE` redirects every outbound message to the team's whitelisted phones.
 
