@@ -9,6 +9,7 @@
 # Steps: fetch -> check out the commit on `main` -> backend deps -> DB migrations -> frontend deps + build
 #        -> restart services -> health checks. If anything after the checkout fails, the code is rolled back
 #        to the previous commit, rebuilt and restarted (database migrations are NOT rolled back).
+# Exit codes: 0 deployed | 1 failed (code rolled back) | 2 refused before changing anything.
 #
 # Everything is inside main() so bash parses the whole file before running it: the checkout below
 # replaces this very file.
@@ -28,25 +29,27 @@ main() {
   exec > >(tee -a "$log_file") 2>&1
   log() { printf '[deploy %s] %s\n' "$(date -u +%FT%TZ)" "$*"; }
   die() { log "ERROR: $*"; exit 1; }
+  # Refused before anything was changed (exit 2): the caller may simply try again later.
+  refuse() { log "REFUSED (nothing changed): $*"; exit 2; }
 
   # Accept only "deploy <sha>" / "<sha>" / nothing - never run arbitrary commands from the SSH client.
   local request="${SSH_ORIGINAL_COMMAND:-${1:-}}"
   request="${request#deploy}"
   request="${request//[[:space:]]/}"
   if [[ -n "$request" && ! "$request" =~ ^[0-9a-f]{7,40}$ ]]; then
-    die "invalid request; expected: deploy <commit-sha>"
+    refuse "invalid request; expected: deploy <commit-sha>"
   fi
 
   # One deploy at a time.
   exec 9>/tmp/nexus-deploy.lock
-  flock -w 600 9 || die "another deploy is still running"
+  flock -w 600 9 || refuse "another deploy is still running"
 
   cd "$app_dir"
   log "=== deploy requested: ${request:-latest origin/$branch} ==="
 
   if ! git diff --quiet || ! git diff --cached --quiet; then
     git status --short
-    die "the server checkout has local changes to tracked files; refusing to overwrite them"
+    refuse "the server checkout has local changes to tracked files; not overwriting them"
   fi
 
   git fetch --prune origin "$branch"
