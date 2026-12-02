@@ -5,7 +5,7 @@ class that implements the Protocol from app/adapters/base.py, then map its name 
 below. Real adapters are imported lazily, so a missing module only fails when it is actually used.
 
 Stand-in written in P2-1 with only get_search_source. P3-2 (B) added get_channel / build_channel for the
-WhatsApp channel. P0-1 owns this file and adds the mocks plus get_enrichers / get_notifier.
+WhatsApp channel (the only messaging channel). P0-1 owns this file and adds the mocks plus get_enrichers.
 """
 
 import importlib
@@ -15,7 +15,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.adapters.base import ChannelAdapter, Enricher, Notifier, SearchSource
+from app.adapters.base import ChannelAdapter, Enricher, SearchSource
 from app.config import settings
 from app.models.enums import ChannelType
 
@@ -40,13 +40,6 @@ _ENRICHERS = {
     ),
 }
 _MOCK_ENRICHER = ("app.adapters.enrichment.mock", "MockEnricher", "P0-1")
-
-# ------------------------------------------------------------------------------------ notifiers (P4-2)
-
-_NOTIFIERS = {
-    "telegram": ("app.adapters.notify.telegram", "TelegramNotifier", "P4-2"),
-}
-_MOCK_NOTIFIER = ("app.adapters.notify.mock", "MockNotifier", "P0-1")
 
 
 def _load(module_name: str, class_name: str, task: str) -> type:
@@ -83,16 +76,6 @@ def get_enrichers() -> list[Enricher]:
     return enrichers
 
 
-def get_notifier() -> Notifier:
-    """The configured owner notifier, or the in-memory mock in mock mode."""
-    if settings.USE_MOCK_ADAPTERS:
-        mock: Notifier = _load(*_MOCK_NOTIFIER)()
-        return mock
-    module_name, class_name, task = _NOTIFIERS["telegram"]
-    notifier: Notifier = _load(module_name, class_name, task)()
-    return notifier
-
-
 # ------------------------------------------------------------------------------------ channels (P3-2)
 
 _CHANNELS = {
@@ -123,30 +106,6 @@ def build_channel(channel: ChannelType, config: dict[str, Any], secrets: dict[st
 
         session_name = str(config.get("session_name") or f"tenant_{config.get('tenant_id', '')}")
         return WhatsAppQRAdapter(session_name=session_name)
-    if channel == ChannelType.EMAIL:
-        from app.adapters.channels.email_adapter import EmailChannelAdapter
-
-        return EmailChannelAdapter(config=config, secrets=secrets)
-    if channel == ChannelType.TELEGRAM:
-        from app.adapters.channels.telegram_channel import TelegramChannelAdapter
-
-        return TelegramChannelAdapter(bot_token=str(secrets.get("token") or ""))
-    if channel in (ChannelType.FACEBOOK, ChannelType.INSTAGRAM):
-        from app.adapters.channels.social import MetaSocialAdapter
-
-        return MetaSocialAdapter(
-            access_token=str(secrets.get("token") or secrets.get("access_token") or ""),
-            page_id=str(config.get("page_id") or config.get("account_label") or "me"),
-            platform=channel.value,
-        )
-    if channel == ChannelType.TWITTER:
-        from app.adapters.channels.social import TwitterDMAdapter
-
-        return TwitterDMAdapter(access_token=str(secrets.get("token") or secrets.get("access_token") or ""))
-    if channel == ChannelType.PHONE:
-        from app.adapters.channels.voice_call import VoiceCallAdapter
-
-        return VoiceCallAdapter(config=config, secrets=secrets)
     if settings.USE_MOCK_ADAPTERS:
         mock: ChannelAdapter = _load(*_MOCK_CHANNEL)(
             phone_number_id=str(config.get("phone_number_id") or "mock-phone-id"),
@@ -190,23 +149,6 @@ async def get_channel(session: AsyncSession, tenant_id: uuid.UUID, channel: Chan
         and not os.getenv("PYTEST_CURRENT_TEST")
     ):
         return build_channel(ChannelType.WHATSAPP, dict(row.config or {}), {})
-
-    if (
-        channel
-        in (
-            ChannelType.EMAIL,
-            ChannelType.TELEGRAM,
-            ChannelType.FACEBOOK,
-            ChannelType.INSTAGRAM,
-            ChannelType.TWITTER,
-            ChannelType.PHONE,
-        )
-        and row is not None
-        and row.status == "connected"
-        and not os.getenv("PYTEST_CURRENT_TEST")
-    ):
-        secrets = decrypt_json(row.secrets_encrypted) if row.secrets_encrypted else {}
-        return build_channel(ChannelType(channel), dict(row.config or {}), secrets)
 
     if settings.USE_MOCK_ADAPTERS:
         return build_channel(channel, {}, {})

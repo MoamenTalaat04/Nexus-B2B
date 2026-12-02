@@ -11,8 +11,9 @@ export const AgentRunStatusValues = ["queued", "running", "succeeded", "failed",
 export type AutonomyMode = "approve_all" | "approve_first_touch" | "autopilot";
 export const AutonomyModeValues = ["approve_all", "approve_first_touch", "autopilot"] as const;
 
-export type ChannelType = "whatsapp" | "telegram" | "email" | "facebook" | "instagram" | "twitter" | "phone";
-export const ChannelTypeValues = ["whatsapp", "telegram", "email", "facebook", "instagram", "twitter", "phone"] as const;
+// WhatsApp is the only messaging channel.
+export type ChannelType = "whatsapp";
+export const ChannelTypeValues = ["whatsapp"] as const;
 
 export type ContactType = "mobile" | "landline" | "email" | "whatsapp_link" | "facebook" | "instagram" | "website";
 export const ContactTypeValues = ["mobile", "landline", "email", "whatsapp_link", "facebook", "instagram", "website"] as const;

@@ -50,7 +50,7 @@ class AgentRunStatus(StrEnum):
 class StepType(StrEnum):
     LLM_CALL = "llm_call"; TOOL_CALL = "tool_call"; EXTERNAL_API = "external_api"; DECISION = "decision"; ERROR = "error"
 
-class ChannelType(StrEnum): WHATSAPP = "whatsapp"; TELEGRAM = "telegram"; EMAIL = "email"
+class ChannelType(StrEnum): WHATSAPP = "whatsapp"   # the only messaging channel (Cloud API or QR-linked)
 class ContactType(StrEnum):
     MOBILE = "mobile"; LANDLINE = "landline"; EMAIL = "email"; WHATSAPP_LINK = "whatsapp_link"
     FACEBOOK = "facebook"; INSTAGRAM = "instagram"; WEBSITE = "website"
@@ -74,7 +74,7 @@ Intent → status mapping (used by the reply pipeline):
 |---|---|---|
 | `tenants` | `name` | P0-2 |
 | `users` | `tenant_id`, `email` (unique, lowercase), `password_hash` (argon2), `full_name`, `role` ('owner'\|'member') | P0-2 |
-| `business_settings` | `tenant_id` (unique), `company_name`, `website`, `description`, `ideal_customer_text text` (owner's own words about who they sell to), `products jsonb` (list of {name, description, price_range, min_order}), `target_regions jsonb` (list of {country default 'Egypt', governorate, cities[], lat float\|null, lng float\|null, radius_km float\|null (0–500)}; Egyptian governorates/cities are canonicalised via `geo_eg`, other names are kept as typed), `language` (free BCP-47-style code, 2–24 chars; default 'ar-EG'), `tone` ('friendly'\|'formal'), `allowed_offers text`, `max_discount_percent int default 0`, `autonomy_mode default 'approve_all'`, `first_touch_mode default 'assisted'` FirstTouchMode, `agent_enabled bool default false`, `daily_new_leads_target int default 30`, `daily_send_cap int default 20`, `quiet_hours_start time default '10:00'`, `quiet_hours_end time default '20:00'`, `working_days int[] default {0,1,2,3,5,6}` (Mon=0 … Sun=6; default Sat–Thu), `score_threshold int default 6`, `sequence_steps jsonb default [{"day_offset":0,"purpose":"first_touch","template":"intro"},{"day_offset":3,"purpose":"followup","template":"followup"}]`, `demo_mode bool default true`, `demo_whitelist jsonb default []` (E.164 list), `telegram_chat_id text null`, `telegram_link_code text null`, `onboarding_completed bool default false` | P0-2 (cols), P1-2 (API/UI) |
+| `business_settings` | `tenant_id` (unique), `company_name`, `website`, `description`, `ideal_customer_text text` (owner's own words about who they sell to), `products jsonb` (list of {name, description, price_range, min_order}), `target_regions jsonb` (list of {country default 'Egypt', governorate, cities[], lat float\|null, lng float\|null, radius_km float\|null (0–500)}; Egyptian governorates/cities are canonicalised via `geo_eg`, other names are kept as typed), `language` (free BCP-47-style code, 2–24 chars; default 'ar-EG'), `tone` ('friendly'\|'formal'), `allowed_offers text`, `max_discount_percent int default 0`, `autonomy_mode default 'approve_all'`, `first_touch_mode default 'assisted'` FirstTouchMode, `agent_enabled bool default false`, `daily_new_leads_target int default 30`, `daily_send_cap int default 20`, `quiet_hours_start time default '10:00'`, `quiet_hours_end time default '20:00'`, `working_days int[] default {0,1,2,3,5,6}` (Mon=0 … Sun=6; default Sat–Thu), `score_threshold int default 6`, `sequence_steps jsonb default [{"day_offset":0,"purpose":"first_touch","template":"intro"},{"day_offset":3,"purpose":"followup","template":"followup"}]`, `demo_mode bool default true`, `demo_whitelist jsonb default []` (E.164 list), `onboarding_completed bool default false` | P0-2 (cols), P1-2 (API/UI) |
 | `knowledge_files` | `tenant_id`, `filename`, `mime_type`, `size_bytes`, `storage_path`, `extracted_text text`, `char_count int`, `status` ('processing'\|'ready'\|'failed'), `error text` | P0-2, P1-1 |
 | `icp_versions` | `tenant_id`, `version int`, `company_profile jsonb` (CompanyProfile), `icp jsonb` (ICP), `source` ('agent'\|'user'), `is_active bool`, `notes text`; unique(tenant_id, version) | P0-2, P1-3 |
 | `agent_runs` | `tenant_id`, `kind` AgentRunKind, `status` AgentRunStatus, `trigger` ('manual'\|'schedule'\|'webhook'\|'chained'), `input jsonb`, `output_summary jsonb`, `error text`, `started_at`, `finished_at`, `total_input_tokens int`, `total_output_tokens int`, `total_cost_usd numeric(12,6)` | P0-2, P0-3 |
@@ -90,7 +90,7 @@ Intent → status mapping (used by the reply pipeline):
 | `lead_status_history` | `tenant_id`, `lead_id`, `from_status`, `to_status`, `reason text`, `actor` ('agent'\|'user'\|'system'), `actor_user_id null` | P0-2 |
 | `lead_notes` | `tenant_id`, `lead_id`, `author_user_id`, `body` | P0-2 |
 | `lead_outcomes` | `tenant_id`, `lead_id`, `outcome` ('won'\|'lost'), `value_egp numeric(14,2) null`, `reason text` | P0-2 |
-| `notifications` | `tenant_id`, `lead_id null`, `kind` ('hot_lead'\|'wants_management'\|'wants_offer'\|'needs_approval'\|'channel_error'\|'run_failed'), `title`, `body`, `read_at null`, `telegram_sent_at null` | P0-2 |
+| `notifications` | `tenant_id`, `lead_id null`, `kind` ('hot_lead'\|'wants_management'\|'wants_offer'\|'needs_approval'\|'channel_error'\|'run_failed'), `title`, `body`, `read_at null` (in-app only) | P0-2 |
 | `learned_insights` | `tenant_id`, `version int`, `insights jsonb` (list[str]), `stats jsonb`, `is_active bool` | P0-2, P4-4 |
 
 Note on `working_days`: Python `datetime.weekday()` numbering (Mon=0 … Sun=6). The default is Saturday–Thursday (Egyptian shops are usually closed or slow on Friday morning). The owner can change it.
@@ -262,9 +262,6 @@ class ChannelAdapter(Protocol):
     async def send_text(self, *, to: str, body: str) -> SendResult: ...
     async def check_connection(self) -> tuple[bool, str]: ...
     async def list_templates(self) -> list[TemplateInfo]: ...
-
-class Notifier(Protocol):
-    async def notify(self, *, chat_id: str, text: str) -> bool: ...
 ```
 
 `app/adapters/registry.py`:
@@ -272,7 +269,6 @@ class Notifier(Protocol):
 def get_search_source(name: str = "google_places") -> SearchSource
 def get_enrichers() -> list[Enricher]
 async def get_channel(session, tenant_id: UUID, channel: ChannelType) -> ChannelAdapter   # raises ChannelNotConnected
-def get_notifier() -> Notifier
 ```
 All of them return mocks when `USE_MOCK_ADAPTERS=true`. The mock channel records sent messages in memory and exposes `simulate_inbound(...)` for tests.
 
@@ -402,7 +398,6 @@ Enqueue helper: `app/workers/queue.py: async def enqueue(job_name: str, **kwargs
 | GET `/outreach/assisted` (awaiting_manual_send messages + `wa_link`) ; POST `/outreach/messages/{id}/mark-sent` ; skip = `/reject` | assisted sending | P3-3 |
 | GET `/channels` ; PUT `/channels/whatsapp` {phone_number_id, waba_id, access_token} ; POST `/channels/whatsapp/test` {to} ; POST `/channels/whatsapp/templates/sync` | | P3-2 |
 | GET/POST `/webhooks/whatsapp` | Meta webhook (verify + events) | P3-2 |
-| POST `/channels/telegram/link` → {deep_link} ; POST `/webhooks/telegram` | | P4-2 |
 | GET `/notifications` ; POST `/notifications/{id}/read` ; POST `/notifications/read-all` | | P4-2 |
 | GET `/dashboard` | home summary | P4-2 |
 | GET `/reports/summary?from=&to=` ; `/reports/funnel` ; `/reports/segments?by=governorate\|category\|score_band` ; `/reports/costs` ; `/reports/timeseries?metric=` | | P4-3 |
@@ -439,7 +434,5 @@ GOOGLE_PLACES_API_KEY=
 WHATSAPP_APP_SECRET=                 # Meta app secret (webhook signature)
 WHATSAPP_VERIFY_TOKEN=               # any random string, same as in the Meta dashboard
 WHATSAPP_GRAPH_VERSION=              # check Meta docs for the current version, e.g. v2x.0
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_BOT_USERNAME=
 UPLOAD_DIR=./data/uploads
 ```

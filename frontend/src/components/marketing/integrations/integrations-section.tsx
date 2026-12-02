@@ -16,24 +16,6 @@ function WhatsAppIcon() {
   );
 }
 
-function TelegramIcon() {
-  return (
-    <svg viewBox="0 0 48 48" className="size-12" aria-hidden="true">
-      <defs>
-        <linearGradient id="tg-grad" x1="24" y1="0" x2="24" y2="48" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#37AEE2" />
-          <stop offset="100%" stopColor="#1E96C8" />
-        </linearGradient>
-      </defs>
-      <rect width="48" height="48" rx="12" fill="url(#tg-grad)" />
-      <path
-        fill="#FFFFFF"
-        d="M34.95 14.37 12.68 22.96c-1.52.61-1.51 1.46-.28 1.84l5.72 1.78 13.23-8.35c.62-.38 1.2-.17.73.24L21.36 28.15l-.4 5.93c.58 0 .84-.27 1.17-.58l2.8-2.72 5.82 4.3c1.07.59 1.84.29 2.11-.99l3.82-18c.39-1.56-.6-2.27-1.73-1.72Z"
-      />
-    </svg>
-  );
-}
-
 function SalesforceIcon() {
   return (
     <svg viewBox="0 0 48 48" className="size-12" aria-hidden="true">
@@ -98,7 +80,6 @@ function GmailIcon() {
 
 const INTEGRATIONS = [
   { name: "WhatsApp", category: "Messaging", Icon: WhatsAppIcon },
-  { name: "Telegram", category: "Owner Alerts", Icon: TelegramIcon },
   { name: "CRM Pipeline", category: "Lead Sync", Icon: SalesforceIcon },
   { name: "Google Places", category: "Discovery", Icon: GooglePlacesIcon },
   { name: "Email", category: "Enrichment", Icon: GmailIcon },

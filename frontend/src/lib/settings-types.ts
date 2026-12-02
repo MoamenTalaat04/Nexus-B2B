@@ -47,12 +47,11 @@ export interface SettingsOut {
   demo_mode: boolean;
   demo_whitelist: string[];
   onboarding_completed: boolean;
-  telegram_connected: boolean;
   warnings: string[];
 }
 
 export type SettingsUpdate = Partial<
-  Omit<SettingsOut, "telegram_connected" | "warnings">
+  Omit<SettingsOut, "warnings">
 >;
 
 export interface CityOut {

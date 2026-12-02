@@ -31,7 +31,7 @@ const PLANS = [
       "Everything in Starter",
       "Higher daily discovery & outreach caps",
       "Approval queue + Autopilot modes",
-      "AI Reply Agent & Telegram alerts",
+      "AI Reply Agent & hot-lead alerts",
     ],
     highlighted: true,
   },

@@ -189,7 +189,7 @@ describe("NEXUS Mock Auth, RBAC, and Multi-Tenant Isolation", () => {
     const planRes = await selectCustomerPlan({
       planId: "growth",
       planName: "Growth",
-      channel: "omnichannel",
+      channel: "whatsapp",
       cycle: "monthly",
       amountUsd: 99,
     });

@@ -46,7 +46,7 @@ from app.services.company_assist import (
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-OUT_FIELDS = [name for name in SettingsOut.model_fields if name not in {"telegram_connected", "warnings"}]
+OUT_FIELDS = [name for name in SettingsOut.model_fields if name != "warnings"]
 
 
 def warnings_for(row: BusinessSettings) -> list[str]:
@@ -62,7 +62,7 @@ def warnings_for(row: BusinessSettings) -> list[str]:
 
 def to_out(row: BusinessSettings) -> SettingsOut:
     values: dict[str, Any] = {name: getattr(row, name) for name in OUT_FIELDS}
-    return SettingsOut(**values, telegram_connected=bool(row.telegram_chat_id), warnings=warnings_for(row))
+    return SettingsOut(**values, warnings=warnings_for(row))
 
 
 def _check_merged(row: BusinessSettings, changes: dict[str, Any]) -> None:

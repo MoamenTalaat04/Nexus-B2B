@@ -56,7 +56,7 @@ async def test_get_returns_defaults(client: AsyncClient, tenant: Tenant) -> None
     assert body["onboarding_completed"] is False
     assert body["sequence_steps"][0] == {"day_offset": 0, "purpose": "first_touch", "template": "intro"}
     assert "demo_whitelist_empty" in body["warnings"]
-    assert body["telegram_connected"] is False
+    assert "telegram_connected" not in body  # Telegram was removed; WhatsApp is the only channel
 
 
 async def test_partial_update_changes_only_sent_fields(client: AsyncClient, tenant: Tenant) -> None:

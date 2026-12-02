@@ -1,4 +1,4 @@
-"""Mock Channels, Webhooks, Telegram & Dev Simulation routes."""
+"""Mock Channels (WhatsApp only), Webhooks & Dev Simulation routes."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from app.core.security import CurrentUser
 from app.mock_api.helpers import (
     classify_mock_reply,
     get_mock_current_user,
-    get_tenant_settings,
     is_allowed_transition,
     is_eg_mobile,
     normalize_eg_phone,
@@ -74,7 +73,6 @@ class SimulateStatusIn(BaseModel):
 @router.get("/channels")
 async def list_channels(current_user: CurrentUser = Depends(get_mock_current_user)) -> dict[str, Any]:
     store = get_store()
-    s = get_tenant_settings(store, current_user.tenant_id)
     conns = [c for c in store.channels.values() if c.tenant_id == current_user.tenant_id]
     templates = [t for t in store.templates.values() if t.tenant_id == current_user.tenant_id]
     return {
@@ -102,10 +100,6 @@ async def list_channels(current_user: CurrentUser = Depends(get_mock_current_use
             }
             for t in templates
         ],
-        "telegram": {
-            "connected": bool(s.telegram_chat_id),
-            "chat_id": s.telegram_chat_id,
-        },
     }
 
 
@@ -235,31 +229,6 @@ async def verify_whatsapp_webhook(
 @router.post("/webhooks/whatsapp")
 async def receive_whatsapp_webhook(payload: dict[str, Any]) -> dict[str, Any]:
     return {"status": "received", "mock": True, "entries": len(payload.get("entry", []))}
-
-
-@router.post("/channels/telegram/link")
-async def create_telegram_link(current_user: CurrentUser = Depends(get_mock_current_user)) -> dict[str, str]:
-    store = get_store()
-    s = get_tenant_settings(store, current_user.tenant_id)
-    code = uuid.uuid4().hex[:10]
-    s.telegram_link_code = code
-    return {"deep_link": f"https://t.me/NexusB2BMockBot?start={code}", "code": code}
-
-
-@router.post("/webhooks/telegram")
-async def telegram_webhook(payload: dict[str, Any]) -> dict[str, Any]:
-    store = get_store()
-    msg = payload.get("message") or {}
-    text = str(msg.get("text") or "")
-    chat_id = str((msg.get("chat") or {}).get("id") or "mock-chat-1")
-    if text.startswith("/start "):
-        code = text.split(" ", 1)[1].strip()
-        for s in store.settings.values():
-            if s.telegram_link_code == code:
-                s.telegram_chat_id = chat_id
-                s.telegram_link_code = None
-                return {"ok": True, "linked": True, "company_name": s.company_name}
-    return {"ok": True, "linked": False}
 
 
 @router.post("/mock/simulate-inbound", tags=["mock-dev"])

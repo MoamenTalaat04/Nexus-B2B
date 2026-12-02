@@ -220,7 +220,6 @@ class SettingsOut(BaseModel):
     demo_mode: bool
     demo_whitelist: list[str]
     onboarding_completed: bool
-    telegram_connected: bool
     warnings: list[str] = Field(default_factory=list)  # e.g. "daily_send_cap_above_50"
 
     @field_serializer("quiet_hours_start", "quiet_hours_end")

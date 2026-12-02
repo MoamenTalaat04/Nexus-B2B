@@ -4,19 +4,13 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   Bot,
-  Camera,
   CheckCircle2,
   ExternalLink,
   Link2,
   Loader2,
-  Mail,
   MessageCircle,
-  MessageSquare,
-  Phone,
-  PhoneCall,
   Plus,
   QrCode,
-  Send,
   Sparkles,
   Trash2,
   X,
@@ -46,93 +40,17 @@ interface ChannelsListOut {
   webhook_url: string;
 }
 
-type ModalChannel =
-  | "whatsapp"
-  | "telegram"
-  | "facebook"
-  | "instagram"
-  | "twitter"
-  | "email_google"
-  | "email_microsoft"
-  | "phone"
-  | null;
+// WhatsApp is the only messaging channel (Cloud API or a QR-linked device).
+type ModalChannel = "whatsapp" | null;
 
-const CHANNEL_META: Record<
-  "whatsapp" | "telegram" | "facebook" | "instagram" | "twitter",
-  {
-    title: string;
-    description: string;
-    accentClass: string;
-    placeholderLabel: string;
-    placeholderSecret: string;
-    secretLabel: string;
-    labelTitle: string;
-  }
-> = {
-  whatsapp: {
-    title: "WhatsApp",
-    description: "Send & receive messages, run AI conversations, and follow up automatically.",
-    accentClass: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
-    labelTitle: "WhatsApp Phone Number",
-    placeholderLabel: "+20 128 995 8192",
-    secretLabel: "Cloud API Access Token (optional for QR mode)",
-    placeholderSecret: "EAAG...",
-  },
-  telegram: {
-    title: "Telegram",
-    description: "Chat with leads on Telegram via your bot or connected account.",
-    accentClass: "bg-sky-500/15 text-sky-600 dark:text-sky-400",
-    labelTitle: "Bot Username or Phone",
-    placeholderLabel: "@nexus_sales_bot or +2010...",
-    secretLabel: "Bot Token (from @BotFather)",
-    placeholderSecret: "123456:ABC-DEF...",
-  },
-  facebook: {
-    title: "Facebook Messenger",
-    description: "Send and receive messages from your Facebook Page.",
-    accentClass: "bg-blue-600/15 text-blue-600 dark:text-blue-400",
-    labelTitle: "Facebook Page Name / ID",
-    placeholderLabel: "House Tec Egypt (Page ID)",
-    secretLabel: "Page Access Token",
-    placeholderSecret: "EAAB...",
-  },
-  instagram: {
-    title: "Instagram Direct",
-    description: "DM leads on Instagram and let the AI handle the conversation.",
-    accentClass: "bg-pink-500/15 text-pink-600 dark:text-pink-400",
-    labelTitle: "Instagram Business Handle",
-    placeholderLabel: "@housetec.eg",
-    secretLabel: "Instagram Graph Access Token",
-    placeholderSecret: "IGQVJ...",
-  },
-  twitter: {
-    title: "X (Twitter)",
-    description: "Send outreach messages and manage replies on X.",
-    accentClass: "bg-zinc-500/15 text-zinc-800 dark:text-zinc-200",
-    labelTitle: "X Handle",
-    placeholderLabel: "@housetec_eg",
-    secretLabel: "OAuth 2.0 Bearer / Access Token",
-    placeholderSecret: "AAAA...",
-  },
+const WHATSAPP_META = {
+  title: "WhatsApp",
+  description: "Send & receive messages, run AI conversations, and follow up automatically.",
+  accentClass: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
 };
 
-function ChannelIcon({ channel }: { channel: string }) {
-  switch (channel) {
-    case "whatsapp":
-      return <MessageCircle className="size-5 text-emerald-600 dark:text-emerald-400" />;
-    case "telegram":
-      return <Send className="size-5 text-sky-500" />;
-    case "facebook":
-      return <MessageSquare className="size-5 text-blue-600" />;
-    case "instagram":
-      return <Camera className="size-5 text-pink-500" />;
-    case "twitter":
-      return <span className="text-sm font-black text-foreground">𝕏</span>;
-    case "email":
-      return <Mail className="size-5 text-amber-600 dark:text-amber-400" />;
-    default:
-      return <PhoneCall className="size-5 text-emerald-600 dark:text-emerald-400" />;
-  }
+function WhatsAppIcon() {
+  return <MessageCircle className="size-5 text-emerald-600 dark:text-emerald-400" />;
 }
 
 export function ChannelsSettingsPanel({
@@ -155,19 +73,6 @@ export function ChannelsSettingsPanel({
   const [secretValue, setSecretValue] = useState("");
   const [phoneNumberId, setPhoneNumberId] = useState("");
   const [wabaId, setWabaId] = useState("");
-  const [voiceProvider, setVoiceProvider] = useState("browser_webrtc_demo");
-  const [oauthInfo, setOauthInfo] = useState<{ configured: boolean; auth_url?: string; limitation?: string } | null>(null);
-  const [voiceListening, setVoiceListening] = useState(false);
-  const [voiceReply, setVoiceReply] = useState<string | null>(null);
-  const [tgStatus, setTgStatus] = useState<{
-    connected: boolean;
-    chat_id?: string | null;
-    bot_username?: string | null;
-    bot_configured?: boolean;
-    link_code?: string | null;
-    link_url?: string | null;
-  } | null>(null);
-  const [tgBusy, setTgBusy] = useState(false);
   const [modalBusy, setModalBusy] = useState(false);
 
   // Legacy sequence & sandbox state
@@ -217,67 +122,10 @@ export function ChannelsSettingsPanel({
       .finally(() => {
         if (active) setLoadingChannels(false);
       });
-    api
-      .get<{
-        connected: boolean;
-        chat_id?: string | null;
-        bot_username?: string | null;
-        bot_configured?: boolean;
-        link_code?: string | null;
-        link_url?: string | null;
-      }>("/telegram/status")
-      .then((res) => {
-        if (active) setTgStatus(res);
-      })
-      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
-
-  async function handleTelegramLink() {
-    setTgBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const res = await api.post<typeof tgStatus>("/telegram/link", {});
-      setTgStatus(res);
-      setMessage("Telegram link code generated. Open the bot link and press Start.");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not generate Telegram link.");
-    } finally {
-      setTgBusy(false);
-    }
-  }
-
-  async function handleTelegramUnlink() {
-    setTgBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const res = await api.post<typeof tgStatus>("/telegram/unlink", {});
-      setTgStatus(res);
-      setMessage("Telegram owner alerts unlinked.");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not unlink Telegram.");
-    } finally {
-      setTgBusy(false);
-    }
-  }
-
-  async function handleTelegramTest() {
-    setTgBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      const res = await api.post<{ ok: boolean }>("/telegram/test", {});
-      setMessage(res.ok ? "Test alert sent to your Telegram!" : "Telegram bot could not send message.");
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Could not send test alert.");
-    } finally {
-      setTgBusy(false);
-    }
-  }
 
   useEffect(() => {
     if (activeModal !== "whatsapp" || waMode !== "qr_linked") return;
@@ -321,74 +169,6 @@ export function ChannelsSettingsPanel({
     };
   }, [activeModal, waMode, loadChannels]);
 
-  useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === "nexus:channel-authorized") {
-        setMessage(`Authorized ${event.data.channel}${event.data.email ? ` (${event.data.email})` : ""} via Auth0.`);
-        void loadChannels();
-      }
-    };
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [loadChannels]);
-
-  function openEmailOAuthPopup(provider: "google" | "microsoft") {
-    setError(null);
-    setMessage(null);
-    const popup = window.open(
-      `/api/v1/channels/email/oauth/${provider}`,
-      "nexus_email_oauth",
-      "width=540,height=680,noopener=no",
-    );
-    if (!popup) {
-      openModal(provider === "google" ? "email_google" : "email_microsoft");
-    }
-  }
-
-  function runBrowserVoiceDemo() {
-    type SpeechRecognitionCtor = new () => {
-      lang: string;
-      interimResults: boolean;
-      onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: (() => void) | null;
-      onend: (() => void) | null;
-      start: () => void;
-    };
-    const w = window as unknown as {
-      SpeechRecognition?: SpeechRecognitionCtor;
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-    };
-    const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      const demoReply = "أهلاً بك! أنا مساعد المبيعات الصوتي من Nexus. ممكن أعرف تفاصيل طلبك؟";
-      setVoiceReply(demoReply);
-      if ("speechSynthesis" in window) {
-        const u = new SpeechSynthesisUtterance(demoReply);
-        u.lang = "ar-EG";
-        window.speechSynthesis.speak(u);
-      }
-      return;
-    }
-    const rec = new SpeechRec();
-    rec.lang = "ar-EG";
-    rec.interimResults = false;
-    setVoiceListening(true);
-    setVoiceReply(null);
-    rec.onresult = (ev) => {
-      const spoken = ev.results[0]?.[0]?.transcript || "";
-      const reply = `سمعتك: "${spoken}". أهلاً بك في Nexus B2B! تم تسجيل المكالمة التجريبية.`;
-      setVoiceReply(reply);
-      if ("speechSynthesis" in window) {
-        const u = new SpeechSynthesisUtterance(reply);
-        u.lang = "ar-EG";
-        window.speechSynthesis.speak(u);
-      }
-    };
-    rec.onerror = () => setVoiceListening(false);
-    rec.onend = () => setVoiceListening(false);
-    rec.start();
-  }
-
   function openModal(ch: ModalChannel) {
     setError(null);
     setMessage(null);
@@ -400,15 +180,7 @@ export function ChannelsSettingsPanel({
     setWaQrStatus("STARTING");
     setWaQrImage(null);
     setWaQrError(null);
-    setOauthInfo(null);
-    setVoiceReply(null);
     setActiveModal(ch);
-    if (ch === "facebook" || ch === "instagram" || ch === "twitter") {
-      api
-        .get<{ configured: boolean; auth_url?: string; limitation?: string }>(`/channels/${ch}/oauth-info`)
-        .then(setOauthInfo)
-        .catch(() => setOauthInfo(null));
-    }
   }
 
   async function handleAuthorizeSubmit(e: FormEvent) {
@@ -426,29 +198,16 @@ export function ChannelsSettingsPanel({
           access_token: secretValue.trim(),
         });
       } else {
-        const backendChannel =
-          activeModal === "email_google" || activeModal === "email_microsoft" ? "email" : activeModal;
-        const provider =
-          activeModal === "email_google"
-            ? "google_gmail"
-            : activeModal === "email_microsoft"
-              ? "microsoft_outlook"
-              : activeModal === "phone"
-                ? voiceProvider
-                : activeModal === "whatsapp"
-                  ? "whatsapp_qr"
-                  : activeModal;
-
-        await api.post(`/channels/${backendChannel}/authorize`, {
-          provider,
-          account_label: accountLabel.trim() || `${backendChannel} connected`,
-          auth_mode: activeModal === "whatsapp" ? waMode : "oauth",
-          config: activeModal === "phone" ? { voice_provider: voiceProvider } : {},
-          secrets: secretValue.trim() ? { token: secretValue.trim() } : {},
+        await api.post("/channels/whatsapp/authorize", {
+          provider: "whatsapp_qr",
+          account_label: accountLabel.trim() || "WhatsApp connected",
+          auth_mode: waMode,
+          config: {},
+          secrets: {},
         });
       }
       setActiveModal(null);
-      setMessage("Channel authorized and connected successfully.");
+      setMessage("WhatsApp connected successfully.");
       await loadChannels();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Authorization failed.");
@@ -457,12 +216,12 @@ export function ChannelsSettingsPanel({
     }
   }
 
-  async function handleDisconnect(channel: string) {
+  async function handleDisconnect() {
     setError(null);
     setMessage(null);
     try {
-      await api.delete(`/channels/${channel}`);
-      setMessage(`Disconnected ${channel}.`);
+      await api.delete("/channels/whatsapp");
+      setMessage("Disconnected WhatsApp.");
       await loadChannels();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not disconnect channel.");
@@ -522,14 +281,13 @@ export function ChannelsSettingsPanel({
     }
   }
 
-  const renderChannelCard = (key: "whatsapp" | "telegram" | "facebook" | "instagram" | "twitter") => {
-    const meta = CHANNEL_META[key];
-    const conn = channels[key];
+  const renderWhatsAppCard = () => {
+    const meta = WHATSAPP_META;
+    const conn = channels.whatsapp;
     const isConnected = conn?.status === "connected";
 
     return (
       <Card
-        key={key}
         className={cn(
           "flex flex-col justify-between border-border/80 bg-card transition-colors",
           isConnected && "border-emerald-500/40 dark:border-lime-400/40",
@@ -539,7 +297,7 @@ export function ChannelsSettingsPanel({
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <div className={cn("flex size-9 items-center justify-center rounded-xl", meta.accentClass)}>
-                <ChannelIcon channel={key} />
+                <WhatsAppIcon />
               </div>
               <CardTitle className="text-sm font-bold">{meta.title}</CardTitle>
             </div>
@@ -563,7 +321,7 @@ export function ChannelsSettingsPanel({
               </span>
               <button
                 type="button"
-                onClick={() => void handleDisconnect(key)}
+                onClick={() => void handleDisconnect()}
                 className="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
               >
                 Disconnect
@@ -572,7 +330,7 @@ export function ChannelsSettingsPanel({
           ) : (
             <Button
               type="button"
-              onClick={() => openModal(key)}
+              onClick={() => openModal("whatsapp")}
               className="w-full justify-center bg-[#122616] text-xs font-semibold text-white hover:bg-[#1B3821] dark:bg-lime-500 dark:text-[#0A140C] dark:hover:bg-lime-400"
             >
               Authorize
@@ -583,11 +341,6 @@ export function ChannelsSettingsPanel({
       </Card>
     );
   };
-
-  const emailConn = channels.email;
-  const emailConnected = emailConn?.status === "connected";
-  const phoneConn = channels.phone;
-  const phoneConnected = phoneConn?.status === "connected";
 
   return (
     <div className="space-y-6">
@@ -614,7 +367,7 @@ export function ChannelsSettingsPanel({
               Channels
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Connect your communication channels so the AI agent can reach out to leads, chat with them, and update their status automatically.
+              Connect WhatsApp so the AI agent can reach out to leads, chat with them, and update their status automatically. WhatsApp is the only channel Nexus sends messages on.
             </p>
           </div>
 
@@ -624,136 +377,7 @@ export function ChannelsSettingsPanel({
               Loading channels...
             </div>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {renderChannelCard("whatsapp")}
-              {renderChannelCard("telegram")}
-              {renderChannelCard("facebook")}
-              {renderChannelCard("instagram")}
-              {renderChannelCard("twitter")}
-
-              {/* Email Card (Google + Microsoft) */}
-              <Card
-                className={cn(
-                  "flex flex-col justify-between border-border/80 bg-card",
-                  emailConnected && "border-emerald-500/40 dark:border-lime-400/40",
-                )}
-              >
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex size-9 items-center justify-center rounded-xl bg-amber-500/15">
-                        <ChannelIcon channel="email" />
-                      </div>
-                      <CardTitle className="text-sm font-bold">Email</CardTitle>
-                    </div>
-                    <Badge
-                      variant={emailConnected ? "default" : "secondary"}
-                      className={cn(
-                        "text-[10px]",
-                        emailConnected && "bg-emerald-500/15 text-emerald-700 dark:bg-lime-500/20 dark:text-lime-300",
-                      )}
-                    >
-                      {emailConnected ? "Connected" : "Not connected"}
-                    </Badge>
-                  </div>
-                  <CardDescription className="mt-2 text-xs leading-relaxed">
-                    Send personalized outreach emails and handle replies with AI.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-2 pt-0">
-                  {emailConnected ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-xs dark:border-[#223D27] dark:bg-[#0A140C]/60">
-                      <span className="truncate font-medium">{emailConn?.account_label}</span>
-                      <button
-                        type="button"
-                        onClick={() => void handleDisconnect("email")}
-                        className="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
-                      >
-                        Disconnect
-                      </button>
-                    </div>
-                  ) : (
-                    <>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openEmailOAuthPopup("google")}
-                        className="w-full justify-center text-xs font-semibold"
-                      >
-                        Connect with Google
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openEmailOAuthPopup("microsoft")}
-                        className="w-full justify-center text-xs font-semibold"
-                      >
-                        Connect with Microsoft
-                      </Button>
-                      <button
-                        type="button"
-                        onClick={() => openModal("email_google")}
-                        className="w-full text-center text-[11px] text-muted-foreground hover:underline"
-                      >
-                        Or enter SMTP / token manually
-                      </button>
-                    </>
-                  )}
-                </CardContent>
-              </Card>
-
-              {/* Phone (AI Calling) */}
-              <Card
-                className={cn(
-                  "flex flex-col justify-between border-border/80 bg-card sm:col-span-2 lg:col-span-1",
-                  phoneConnected && "border-emerald-500/40 dark:border-lime-400/40",
-                )}
-              >
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-500/15">
-                        <ChannelIcon channel="phone" />
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <CardTitle className="text-sm font-bold">Phone (AI Calling)</CardTitle>
-                        <Badge variant="outline" className="px-1.5 py-0 text-[9px]">
-                          Beta
-                        </Badge>
-                      </div>
-                    </div>
-                  </div>
-                  <CardDescription className="mt-2 text-xs leading-relaxed">
-                    Let the AI call leads, talk with them using voice (TTS/STT), and update their status automatically.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="pt-0">
-                  {phoneConnected ? (
-                    <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-xs dark:border-[#223D27] dark:bg-[#0A140C]/60">
-                      <span className="truncate font-medium">{phoneConn?.account_label}</span>
-                      <button
-                        type="button"
-                        onClick={() => void handleDisconnect("phone")}
-                        className="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
-                      >
-                        Disconnect
-                      </button>
-                    </div>
-                  ) : (
-                    <Button
-                      type="button"
-                      onClick={() => openModal("phone")}
-                      className="w-full justify-center bg-[#122616] text-xs font-semibold text-white hover:bg-[#1B3821] dark:bg-lime-500 dark:text-[#0A140C] dark:hover:bg-lime-400"
-                    >
-                      Authorize
-                      <ExternalLink className="ml-1.5 size-3.5" />
-                    </Button>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
+            <div className="grid gap-4 sm:grid-cols-2">{renderWhatsAppCard()}</div>
           )}
         </div>
 
@@ -768,9 +392,9 @@ export function ChannelsSettingsPanel({
                 1
               </span>
               <div>
-                <p className="font-semibold text-foreground">Connect your channels</p>
+                <p className="font-semibold text-foreground">Connect WhatsApp</p>
                 <p className="mt-0.5 text-muted-foreground">
-                  Authorize WhatsApp, Telegram, Email, Phone, and more.
+                  Scan a QR code with your phone, or use the Meta WhatsApp Cloud API.
                 </p>
               </div>
             </div>
@@ -782,7 +406,7 @@ export function ChannelsSettingsPanel({
               <div>
                 <p className="font-semibold text-foreground">AI outreach &amp; conversation</p>
                 <p className="mt-0.5 text-muted-foreground">
-                  The AI agent reaches out to leads, chats with them (text or voice), and answers their questions.
+                  The AI agent reaches out to leads on WhatsApp, chats with them, and answers their questions.
                 </p>
               </div>
             </div>
@@ -824,74 +448,6 @@ export function ChannelsSettingsPanel({
         </Card>
       </div>
 
-      {/* Telegram Owner Escalation Alerts Card */}
-      <Card className="border-border/80 bg-card">
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-9 items-center justify-center rounded-xl bg-sky-500/15 text-sky-500">
-                <Send className="size-4" />
-              </div>
-              <div>
-                <CardTitle className="text-base">Telegram Owner Alerts (Escalations)</CardTitle>
-                <CardDescription className="text-xs">
-                  Receive instant Telegram notifications when a lead becomes hot, asks for a manager, or needs approval.
-                </CardDescription>
-              </div>
-            </div>
-            <Badge variant={tgStatus?.connected ? "default" : "secondary"}>
-              {tgStatus?.connected ? `Linked (${tgStatus.chat_id})` : "Not linked"}
-            </Badge>
-          </div>
-        </CardHeader>
-        <CardContent className="space-y-3 text-xs">
-          {tgStatus?.connected ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-surface/50 px-4 py-3 dark:border-[#223D27]">
-              <span className="text-foreground">
-                Alerts are delivered to chat ID <span className="font-mono font-semibold">{tgStatus.chat_id}</span>.
-              </span>
-              <div className="flex items-center gap-2">
-                <Button type="button" size="sm" variant="outline" disabled={tgBusy} onClick={() => void handleTelegramTest()}>
-                  Send Test Alert
-                </Button>
-                <Button type="button" size="sm" variant="outline" disabled={tgBusy} onClick={() => void handleTelegramUnlink()}>
-                  Unlink
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-surface/50 px-4 py-3 dark:border-[#223D27]">
-              <div className="space-y-1">
-                <p className="font-medium text-foreground">
-                  {tgStatus?.link_code
-                    ? `Link code: ${tgStatus.link_code}`
-                    : "Generate a one-time link to connect your Telegram account."}
-                </p>
-                {tgStatus?.link_url ? (
-                  <a
-                    href={tgStatus.link_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 font-semibold text-sky-600 hover:underline dark:text-sky-400"
-                  >
-                    Open in Telegram ({tgStatus.bot_username})
-                    <ExternalLink className="size-3" />
-                  </a>
-                ) : tgStatus?.link_code ? (
-                  <p className="text-[11px] text-amber-600 dark:text-amber-400">
-                    Send <code>/start {tgStatus.link_code}</code> to your configured Telegram bot (set TELEGRAM_BOT_USERNAME in .env for a direct link).
-                  </p>
-                ) : null}
-              </div>
-              <Button type="button" size="sm" disabled={tgBusy} onClick={() => void handleTelegramLink()}>
-                {tgBusy ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Send className="mr-1.5 size-3.5" />}
-                {tgStatus?.link_code ? "Regenerate Link" : "Link Telegram"}
-              </Button>
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
       {/* Outreach Sequence & Sandbox Settings */}
       <form onSubmit={handleSaveSequence}>
         <Card className="border-border/80 bg-card">
@@ -906,9 +462,6 @@ export function ChannelsSettingsPanel({
                   Define follow-up timing and optionally restrict test sends to your Demo Whitelist.
                 </CardDescription>
               </div>
-              <Badge variant={settings.telegram_connected ? "default" : "secondary"}>
-                Notifications: Telegram {settings.telegram_connected ? "Connected" : "Not linked"}
-              </Badge>
             </div>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -1031,24 +584,8 @@ export function ChannelsSettingsPanel({
           <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl dark:border-[#223D27]">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <ChannelIcon
-                  channel={
-                    activeModal === "email_google" || activeModal === "email_microsoft"
-                      ? "email"
-                      : activeModal
-                  }
-                />
-                <h3 className="text-base font-bold text-foreground">
-                  {activeModal === "whatsapp"
-                    ? "Authorize WhatsApp"
-                    : activeModal === "email_google"
-                      ? "Connect Google Gmail"
-                      : activeModal === "email_microsoft"
-                        ? "Connect Microsoft Outlook"
-                        : activeModal === "phone"
-                          ? "Authorize Phone (AI Calling)"
-                          : `Authorize ${CHANNEL_META[activeModal].title}`}
-                </h3>
+                <WhatsAppIcon />
+                <h3 className="text-base font-bold text-foreground">Authorize WhatsApp</h3>
               </div>
               <Button type="button" variant="ghost" size="icon" onClick={() => setActiveModal(null)}>
                 <X className="size-4" />
@@ -1152,134 +689,6 @@ export function ChannelsSettingsPanel({
                 </>
               )}
 
-              {(activeModal === "email_google" || activeModal === "email_microsoft") && (
-                <>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="email-addr">Email Address *</Label>
-                    <Input
-                      id="email-addr"
-                      type="email"
-                      required
-                      placeholder={
-                        activeModal === "email_google" ? "sales@yourcompany.com" : "sales@company.onmicrosoft.com"
-                      }
-                      value={accountLabel}
-                      onChange={(e) => setAccountLabel(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="email-secret">OAuth Token / App Password</Label>
-                    <Input
-                      id="email-secret"
-                      type="password"
-                      placeholder="Optional for sandbox; encrypted on save"
-                      value={secretValue}
-                      onChange={(e) => setSecretValue(e.target.value)}
-                    />
-                  </div>
-                </>
-              )}
-
-              {activeModal === "phone" && (
-                <>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="phone-caller">Your Caller ID / Phone Number *</Label>
-                    <Input
-                      id="phone-caller"
-                      required
-                      placeholder="+20 128 995 8192"
-                      value={accountLabel}
-                      onChange={(e) => setAccountLabel(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="voice-provider">Voice Transport (TTS / STT)</Label>
-                    <select
-                      id="voice-provider"
-                      value={voiceProvider}
-                      onChange={(e) => setVoiceProvider(e.target.value)}
-                      className="h-9 w-full rounded-lg border border-input bg-card px-3 text-xs dark:border-[#223D27] dark:bg-[#112014]"
-                    >
-                      <option value="browser_webrtc_demo">Browser Voice Demo (Free TTS/STT)</option>
-                      <option value="twilio_sip">Twilio / SIP Trunk (Real PSTN Calls)</option>
-                    </select>
-                  </div>
-                  {voiceProvider === "browser_webrtc_demo" && (
-                    <div className="space-y-2 rounded-xl border border-border/80 bg-surface/50 p-3 text-xs dark:border-[#223D27]">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-foreground">Browser AI Voice Test (STT/TTS)</span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={voiceListening}
-                          onClick={runBrowserVoiceDemo}
-                        >
-                          {voiceListening ? "Listening..." : "Test Voice Call"}
-                        </Button>
-                      </div>
-                      {voiceReply && <p className="text-[11px] text-emerald-700 dark:text-emerald-300">{voiceReply}</p>}
-                    </div>
-                  )}
-                  {voiceProvider === "twilio_sip" && (
-                    <div className="space-y-1.5">
-                      <Label htmlFor="twilio-token">Twilio Auth Token / SIP Secret</Label>
-                      <Input
-                        id="twilio-token"
-                        type="password"
-                        placeholder="Encrypted credential"
-                        value={secretValue}
-                        onChange={(e) => setSecretValue(e.target.value)}
-                      />
-                    </div>
-                  )}
-                </>
-              )}
-
-              {activeModal !== "whatsapp" &&
-                activeModal !== "email_google" &&
-                activeModal !== "email_microsoft" &&
-                activeModal !== "phone" && (
-                  <>
-                    {oauthInfo?.configured && oauthInfo.auth_url && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="w-full justify-center text-xs font-semibold"
-                        onClick={() => window.open(oauthInfo.auth_url, "nexus_social_oauth", "width=540,height=680")}
-                      >
-                        Continue with {CHANNEL_META[activeModal].title} OAuth
-                        <ExternalLink className="ml-1.5 size-3.5" />
-                      </Button>
-                    )}
-                    {oauthInfo && !oauthInfo.configured && oauthInfo.limitation && (
-                      <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300">
-                        {oauthInfo.limitation}
-                      </div>
-                    )}
-                    <div className="space-y-1.5">
-                      <Label htmlFor="ch-label">{CHANNEL_META[activeModal].labelTitle} *</Label>
-                      <Input
-                        id="ch-label"
-                        required
-                        placeholder={CHANNEL_META[activeModal].placeholderLabel}
-                        value={accountLabel}
-                        onChange={(e) => setAccountLabel(e.target.value)}
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="ch-secret">{CHANNEL_META[activeModal].secretLabel}</Label>
-                      <Input
-                        id="ch-secret"
-                        type="password"
-                        placeholder={CHANNEL_META[activeModal].placeholderSecret}
-                        value={secretValue}
-                        onChange={(e) => setSecretValue(e.target.value)}
-                      />
-                    </div>
-                  </>
-                )}
-
               <div className="flex justify-end gap-2 pt-2">
                 <Button type="button" variant="outline" onClick={() => setActiveModal(null)}>
                   Cancel
@@ -1289,7 +698,7 @@ export function ChannelsSettingsPanel({
                   disabled={modalBusy}
                   className="bg-gradient-to-r from-[#10B981] to-[#84CC16] font-semibold text-[#0A140C]"
                 >
-                  {modalBusy ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Phone className="mr-1.5 size-3.5 hidden" />}
+                  {modalBusy && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
                   {modalBusy ? "Connecting..." : "Connect"}
                 </Button>
               </div>
