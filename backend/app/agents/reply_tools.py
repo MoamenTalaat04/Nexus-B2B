@@ -6,7 +6,6 @@ import uuid
 from typing import Any
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.llm import ToolSpec
@@ -24,6 +23,10 @@ class EscalateIn(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class EmptyToolIn(BaseModel):
+    pass
+
+
 def build_reply_tools(
     session: AsyncSession,
     *,
@@ -35,13 +38,8 @@ def build_reply_tools(
 
     async def _search_knowledge(args: BaseModel) -> dict[str, Any]:
         parsed = SearchKnowledgeIn.model_validate(args)
-        hits = await knowledge_service.search(session, tenant_id, parsed.query, limit=3)
-        return {
-            "matches": [
-                {"filename": h.filename, "snippet": h.snippet}
-                for h in hits
-            ]
-        }
+        hits = await knowledge_service.search_knowledge(session, tenant_id, parsed.query, k=3)
+        return {"matches": hits}
 
     async def _get_offerings(_args: BaseModel) -> dict[str, Any]:
         return {
@@ -57,9 +55,10 @@ def build_reply_tools(
         await notify_owner(
             session,
             tenant_id=tenant_id,
-            kind="escalation",
+            kind="wants_management",
             title=f"Lead {lead.name} needs human follow-up",
             body=parsed.reason,
+            lead_id=lead.id,
         )
         await session.flush()
         return {"escalated": True, "agent_paused": True}
@@ -73,13 +72,15 @@ def build_reply_tools(
         ),
         ToolSpec(
             name="get_company_offerings",
-            description="Get the company's products/services, allowed offers, and maximum allowed discount percent.",
-            input_model=BaseModel,
+            description="Get the company's products/services, allowed offers, and maximum allowed discount "
+            "percent.",
+            input_model=EmptyToolIn,
             handler=_get_offerings,
         ),
         ToolSpec(
             name="escalate_to_human",
-            description="Pause AI replies for this lead and notify the owner when human intervention is needed.",
+            description="Pause AI replies for this lead and notify the owner when human intervention is "
+            "needed.",
             input_model=EscalateIn,
             handler=_escalate,
         ),

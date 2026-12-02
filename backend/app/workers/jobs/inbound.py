@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -29,7 +28,8 @@ from app.models.enums import (
 )
 from app.models.leads import Lead
 from app.models.messaging import Conversation, Message
-from app.services import autonomy, knowledge as knowledge_service, messaging
+from app.services import autonomy, messaging
+from app.services import knowledge as knowledge_service
 from app.services.notifications import notify_owner
 
 logger = logging.getLogger("app.jobs.inbound")
@@ -56,7 +56,12 @@ async def process_inbound_message(message_id: uuid.UUID) -> dict[str, Any]:
         settings = await get_settings_for(session, inbound_msg.tenant_id)
 
         if lead.status == LeadStatus.OPTED_OUT.value or lead.agent_paused:
-            logger.info("Skipping AI reply for lead %s (status=%s, paused=%s)", lead.id, lead.status, lead.agent_paused)
+            logger.info(
+                "Skipping AI reply for lead %s (status=%s, paused=%s)",
+                lead.id,
+                lead.status,
+                lead.agent_paused,
+            )
             return {"status": "skipped", "reason": "paused_or_opted_out"}
 
         recent_rows = (
@@ -71,10 +76,7 @@ async def process_inbound_message(message_id: uuid.UUID) -> dict[str, Any]:
             .scalars()
             .all()
         )
-        recent_messages = [
-            {"direction": m.direction, "body": m.body}
-            for m in reversed(recent_rows)
-        ]
+        recent_messages = [{"direction": m.direction, "body": m.body} for m in reversed(recent_rows)]
 
         outbound_id: uuid.UUID | None = None
         should_enqueue = False
@@ -94,14 +96,35 @@ async def process_inbound_message(message_id: uuid.UUID) -> dict[str, Any]:
             )
             inbound_msg.reply_intent = classification.intent.value
 
-            target_status = INTENT_TO_STATUS.get(classification.intent, LeadStatus.REPLIED)
             current_status = LeadStatus(lead.status)
+            if (
+                current_status == LeadStatus.LOST
+                and classification.intent not in _STOP_INTENTS
+                and classification.deal_outcome != "lost"
+            ):
+                await lead_state.transition(
+                    session,
+                    lead,
+                    LeadStatus.REPLIED,
+                    reason="reopened from lost on positive reply",
+                    actor="agent",
+                )
+                current_status = LeadStatus.REPLIED
+
+            if classification.deal_outcome == "won":
+                target_status = LeadStatus.WON
+            elif classification.deal_outcome == "lost":
+                target_status = LeadStatus.LOST
+            else:
+                target_status = INTENT_TO_STATUS.get(classification.intent, LeadStatus.REPLIED)
+
             if target_status != current_status and lead_state.is_allowed(current_status, target_status):
                 await lead_state.transition(
                     session,
                     lead,
                     target_status,
-                    reason=f"reply_intent:{classification.intent.value}",
+                    reason=f"reply_intent:{classification.intent.value}"
+                    + (f" ({classification.deal_outcome})" if classification.deal_outcome else ""),
                     actor="agent",
                 )
 
@@ -113,6 +136,8 @@ async def process_inbound_message(message_id: uuid.UUID) -> dict[str, Any]:
                     "confidence": classification.confidence,
                     "asks_for_human": classification.asks_for_human,
                     "requested_discount": classification.requested_discount_percent,
+                    "deal_outcome": classification.deal_outcome,
+                    "lead_status": lead.status,
                 },
                 lead_id=lead.id,
             )
@@ -127,23 +152,31 @@ async def process_inbound_message(message_id: uuid.UUID) -> dict[str, Any]:
                 classification.requested_discount_percent is not None
                 and classification.requested_discount_percent > settings.max_discount_percent
             )
-            if classification.asks_for_human or classification.intent == ReplyIntent.WANTS_MANAGEMENT or exceeds_discount:
+            if (
+                classification.asks_for_human
+                or classification.intent == ReplyIntent.WANTS_MANAGEMENT
+                or exceeds_discount
+            ):
                 lead.agent_paused = True
                 reason = (
-                    f"Requested {classification.requested_discount_percent}% discount (max {settings.max_discount_percent}%)"
+                    f"Requested {classification.requested_discount_percent}% discount (max "
+                    f"{settings.max_discount_percent}%)"
                     if exceeds_discount
                     else "Lead requested human / management follow-up"
                 )
                 await notify_owner(
                     session,
                     tenant_id=inbound_msg.tenant_id,
-                    kind="escalation",
+                    kind="wants_management",
                     title=f"Escalation: {lead.name}",
                     body=f"{reason}. Message: {inbound_msg.body[:200]}",
+                    lead_id=lead.id,
                 )
 
-            hits = await knowledge_service.search(session, inbound_msg.tenant_id, inbound_msg.body, limit=3)
-            snippets = "\n".join(f"[{h.filename}]: {h.snippet}" for h in hits)
+            hits = await knowledge_service.search_knowledge(
+                session, inbound_msg.tenant_id, inbound_msg.body, k=3
+            )
+            snippets = "\n".join(hits)
             tools = reply_tools.build_reply_tools(
                 session, tenant_id=inbound_msg.tenant_id, lead=lead, settings=settings
             )

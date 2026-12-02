@@ -1,14 +1,19 @@
-"""Owner notifications (CONTRACTS section 9).
+"""Owner notifications (CONTRACTS section 9, P4-2)."""
 
-Minimal stand-in written in P3-3 (contract signature, inserts the row only). D owns this file: P3-4 writes the
-minimal version and P4-2 adds Telegram.
-"""
+from __future__ import annotations
 
+import logging
 import uuid
+from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.notifications import Notification
+from app.adapters import registry
+from app.models.notifications import NOTIFICATION_KINDS, Notification
+from app.models.tenants import BusinessSettings
+
+logger = logging.getLogger("app.services.notifications")
 
 
 async def notify_owner(
@@ -19,6 +24,33 @@ async def notify_owner(
     title: str,
     body: str,
     lead_id: uuid.UUID | None = None,
-) -> None:
-    session.add(Notification(tenant_id=tenant_id, kind=kind, title=title, body=body, lead_id=lead_id))
+) -> Notification:
+    normalized_kind = (
+        kind if kind in NOTIFICATION_KINDS else ("wants_management" if kind == "escalation" else "hot_lead")
+    )
+    row = Notification(
+        tenant_id=tenant_id,
+        kind=normalized_kind,
+        title=title,
+        body=body,
+        lead_id=lead_id,
+    )
+    session.add(row)
     await session.flush()
+
+    chat_id = (
+        await session.execute(
+            select(BusinessSettings.telegram_chat_id).where(BusinessSettings.tenant_id == tenant_id)
+        )
+    ).scalar_one_or_none()
+    if chat_id:
+        try:
+            notifier = registry.get_notifier()
+            text = f"🔔 {title}\n\n{body}".strip()
+            sent = await notifier.notify(chat_id=chat_id, text=text)
+            if sent:
+                row.telegram_sent_at = datetime.now(UTC)
+                await session.flush()
+        except Exception as exc:
+            logger.warning("Telegram dispatch failed for tenant %s: %s", tenant_id, exc)
+    return row

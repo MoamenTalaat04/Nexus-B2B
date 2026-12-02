@@ -1,8 +1,5 @@
-export default function ReportsPage() {
-  return (
-    <div className="space-y-1">
-      <h1 className="text-xl font-bold tracking-tight text-foreground">Reports</h1>
-    </div>
-  );
-}
+import { ReportsWorkspace } from "@/features/reports/components/reports-workspace";
 
+export default function ReportsPage() {
+  return <ReportsWorkspace />;
+}

@@ -62,7 +62,6 @@ async def draft_reply(
                 tools=tools,
                 effort="low",
                 max_iterations=3,
-                max_tokens=700,
                 lead_id=lead_id,
             )
             if loop_res.final_text.strip():

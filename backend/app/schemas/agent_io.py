@@ -97,4 +97,5 @@ class ReplyClassification(BaseModel):
     summary: str
     requested_discount_percent: int | None = None
     asks_for_human: bool = False
+    deal_outcome: Literal["won", "lost"] | None = None
     language: str = "ar-EG"

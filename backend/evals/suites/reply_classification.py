@@ -20,7 +20,10 @@ async def run_case(case: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     discount_ok = (
         True
         if "expected_min_discount" not in case
-        else (res.requested_discount_percent is not None and res.requested_discount_percent >= case["expected_min_discount"])
+        else (
+            res.requested_discount_percent is not None
+            and res.requested_discount_percent >= case["expected_min_discount"]
+        )
     )
     passed = intent_ok and human_ok and discount_ok
     return {

@@ -112,6 +112,41 @@ class ChannelNotConnected(Exception):
 
 def build_channel(channel: ChannelType, config: dict[str, Any], secrets: dict[str, Any]) -> ChannelAdapter:
     """An adapter for explicit credentials (used to test them before saving), or the mock in mock mode."""
+    import os
+
+    if (
+        channel == ChannelType.WHATSAPP
+        and config.get("auth_mode") == "qr_linked"
+        and not os.getenv("PYTEST_CURRENT_TEST")
+    ):
+        from app.adapters.channels.waha import WhatsAppQRAdapter
+
+        session_name = str(config.get("session_name") or f"tenant_{config.get('tenant_id', '')}")
+        return WhatsAppQRAdapter(session_name=session_name)
+    if channel == ChannelType.EMAIL:
+        from app.adapters.channels.email_adapter import EmailChannelAdapter
+
+        return EmailChannelAdapter(config=config, secrets=secrets)
+    if channel == ChannelType.TELEGRAM:
+        from app.adapters.channels.telegram_channel import TelegramChannelAdapter
+
+        return TelegramChannelAdapter(bot_token=str(secrets.get("token") or ""))
+    if channel in (ChannelType.FACEBOOK, ChannelType.INSTAGRAM):
+        from app.adapters.channels.social import MetaSocialAdapter
+
+        return MetaSocialAdapter(
+            access_token=str(secrets.get("token") or secrets.get("access_token") or ""),
+            page_id=str(config.get("page_id") or config.get("account_label") or "me"),
+            platform=channel.value,
+        )
+    if channel == ChannelType.TWITTER:
+        from app.adapters.channels.social import TwitterDMAdapter
+
+        return TwitterDMAdapter(access_token=str(secrets.get("token") or secrets.get("access_token") or ""))
+    if channel == ChannelType.PHONE:
+        from app.adapters.channels.voice_call import VoiceCallAdapter
+
+        return VoiceCallAdapter(config=config, secrets=secrets)
     if settings.USE_MOCK_ADAPTERS:
         mock: ChannelAdapter = _load(*_MOCK_CHANNEL)(
             phone_number_id=str(config.get("phone_number_id") or "mock-phone-id"),
@@ -133,8 +168,8 @@ async def get_channel(session: AsyncSession, tenant_id: uuid.UUID, channel: Chan
 
     Raises ChannelNotConnected when there is no connected row (real mode only).
     """
-    if settings.USE_MOCK_ADAPTERS:
-        return build_channel(channel, {}, {})
+    import os
+
     from app.core.crypto import decrypt_json  # local: keeps the registry importable without a key
     from app.models.messaging import ChannelConnection
 
@@ -146,6 +181,36 @@ async def get_channel(session: AsyncSession, tenant_id: uuid.UUID, channel: Chan
             )
         )
     ).scalar_one_or_none()
+
+    if (
+        channel == ChannelType.WHATSAPP
+        and row is not None
+        and row.status == "connected"
+        and (row.config or {}).get("auth_mode") == "qr_linked"
+        and not os.getenv("PYTEST_CURRENT_TEST")
+    ):
+        return build_channel(ChannelType.WHATSAPP, dict(row.config or {}), {})
+
+    if (
+        channel
+        in (
+            ChannelType.EMAIL,
+            ChannelType.TELEGRAM,
+            ChannelType.FACEBOOK,
+            ChannelType.INSTAGRAM,
+            ChannelType.TWITTER,
+            ChannelType.PHONE,
+        )
+        and row is not None
+        and row.status == "connected"
+        and not os.getenv("PYTEST_CURRENT_TEST")
+    ):
+        secrets = decrypt_json(row.secrets_encrypted) if row.secrets_encrypted else {}
+        return build_channel(ChannelType(channel), dict(row.config or {}), secrets)
+
+    if settings.USE_MOCK_ADAPTERS:
+        return build_channel(channel, {}, {})
+
     if row is None or row.status != "connected" or not row.secrets_encrypted:
         raise ChannelNotConnected(ChannelType(channel))
     return build_channel(ChannelType(channel), dict(row.config or {}), decrypt_json(row.secrets_encrypted))

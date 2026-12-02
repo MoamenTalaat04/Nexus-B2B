@@ -64,6 +64,7 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   const [simText, setSimText] = useState("");
   const [simulating, setSimulating] = useState(false);
   const [simResult, setSimResult] = useState<string | null>(null);
+  const [startingOutreach, setStartingOutreach] = useState(false);
 
   // Outcome modal
   const [outcomeModal, setOutcomeModal] = useState<"won" | "lost" | null>(null);
@@ -232,6 +233,38 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
     }
   }
 
+  async function handleStartOutreach() {
+    if (!lead) return;
+    setStartingOutreach(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await api.post<{
+        created: number;
+        skipped: Record<string, number>;
+        reason: string | null;
+      }>(`/outreach/leads/${lead.id}/start`, {});
+      if (res.created > 0) {
+        setMessage("Outreach message drafted! Check Outreach → Pending Approvals (or Assisted Mode).");
+      } else {
+        const skipKeys = Object.keys(res.skipped);
+        setMessage(
+          skipKeys.length > 0
+            ? `Outreach skipped: ${skipKeys.join(", ").replace(/_/g, " ")}.`
+            : `No outreach created${res.reason ? ` (${res.reason})` : ""}.`,
+        );
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("nexus:outreach-updated"));
+      }
+      await loadLead();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not start outreach for this lead.");
+    } finally {
+      setStartingOutreach(false);
+    }
+  }
+
   async function handleSimulateInbound(e: FormEvent) {
     e.preventDefault();
     if (!lead || !simText.trim()) return;
@@ -326,6 +359,21 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
               </option>
             ))}
           </select>
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={startingOutreach || lead.agent_paused || lead.status === "opted_out"}
+            onClick={() => void handleStartOutreach()}
+          >
+            {startingOutreach ? (
+              <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+            ) : (
+              <Send className="mr-1.5 size-3.5 text-primary dark:text-lime-400" />
+            )}
+            {startingOutreach ? "Drafting..." : "Start Outreach"}
+          </Button>
 
           <Button
             type="button"

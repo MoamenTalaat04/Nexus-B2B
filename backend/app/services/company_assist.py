@@ -8,7 +8,7 @@ import re
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urljoin, urlparse
 
 import httpx
@@ -46,15 +46,19 @@ async def get_ai_quota_summary(tenant_id: uuid.UUID) -> dict[str, Any]:
     try:
         async with SessionLocal() as session:
             rows = (
-                await session.execute(
-                    select(AgentRun.input).where(
-                        AgentRun.tenant_id == tenant_id,
-                        AgentRun.kind == AgentRunKind.ICP_BUILD.value,
-                        AgentRun.trigger == "manual",
-                        AgentRun.status == AgentRunStatus.SUCCEEDED.value,
+                (
+                    await session.execute(
+                        select(AgentRun.input).where(
+                            AgentRun.tenant_id == tenant_id,
+                            AgentRun.kind == AgentRunKind.ICP_BUILD.value,
+                            AgentRun.trigger == "manual",
+                            AgentRun.status == AgentRunStatus.SUCCEEDED.value,
+                        )
                     )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         for payload in rows:
             if not isinstance(payload, dict):
                 continue
@@ -80,6 +84,7 @@ async def _enforce_ai_quota(tenant_id: uuid.UUID, quota_key: str) -> None:
             f"You have used all {AI_ATTEMPT_LIMIT} AI attempts for this section.",
             status_code=429,
         )
+
 
 _FETCH_TIMEOUT = 8.0
 _MAX_HTML_BYTES = 512 * 1024
@@ -180,10 +185,7 @@ async def _smart_llm_structured[T: BaseModel](
     full_user = build_user_prompt(cleaned)
     est_prompt_tokens = _estimate_tokens(system) + _estimate_tokens(full_user) + 250
 
-    can_try_full = (
-        _discovered_tpm_limit is None
-        or (est_prompt_tokens + 700) <= _discovered_tpm_limit
-    )
+    can_try_full = _discovered_tpm_limit is None or (est_prompt_tokens + 700) <= _discovered_tpm_limit
 
     if can_try_full:
         effective_max = (
@@ -286,9 +288,10 @@ async def _smart_llm_structured[T: BaseModel](
             output_model=output_model,
             max_tokens=tighter_output,
         )
+
+
 _USER_AGENT = (
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 _RELEVANT_LINK_RE = re.compile(
     r"(about|company|who-we-are|what-we-do|service|product|solution|feature|pricing|overview|"
@@ -418,8 +421,10 @@ def _build_prompts(
         "a clear, high-signal overview of what the company does, what products/services it sells, "
         "its core value proposition, and its industry (2-4 concise sentences, plain text, no bullet lists)"
         if field == "description"
-        else "a clear, actionable Ideal Customer Profile (ICP) description covering target industries/business types, "
-        "company size or decision-maker roles, key pain points solved, and buying signals (2-4 concise sentences, plain text)"
+        else "a clear, actionable Ideal Customer Profile (ICP) description covering target "
+        "industries/business types, "
+        "company size or decision-maker roles, key pain points solved, and buying signals (2-4 concise "
+        "sentences, plain text)"
     )
 
     if mode == "enhance":
@@ -427,8 +432,10 @@ def _build_prompts(
             "You are an expert B2B GTM and AI SDR strategist. "
             "Your job is to rewrite and structure a user's rough draft into "
             f"{field_goal}. "
-            "Preserve all factual details and intent from the user's draft, fix clarity and structure so downstream "
-            "B2B lead-sourcing and qualification AI agents can use it effectively, and match the language of the user's draft "
+            "Preserve all factual details and intent from the user's draft, fix clarity and structure so "
+            "downstream "
+            "B2B lead-sourcing and qualification AI agents can use it effectively, and match the language "
+            "of the user's draft "
             "(Arabic if the draft is in Arabic, otherwise English). Return only the polished text."
         )
         user_parts = [f"User's draft to enhance:\n{current_text.strip()}"]
@@ -444,9 +451,12 @@ def _build_prompts(
     system = (
         "You are an expert B2B GTM and AI SDR strategist. "
         f"Based on the available company information, write {field_goal}. "
-        "Be specific and grounded in the provided website content when available; if only the company name is provided "
-        "or the website could not be read, make your best realistic B2B inference from the name and context without "
-        "inventing fake metrics or awards. Match Arabic if the company info/website is primarily Arabic, otherwise write in clear English."
+        "Be specific and grounded in the provided website content when available; if only the company name "
+        "is provided "
+        "or the website could not be read, make your best realistic B2B inference from the name and context "
+        "without "
+        "inventing fake metrics or awards. Match Arabic if the company info/website is primarily Arabic, "
+        "otherwise write in clear English."
     )
     user_parts = []
     if company_name:
@@ -456,7 +466,9 @@ def _build_prompts(
     if website_context:
         user_parts.append(f"Extracted website content:\n{website_context}")
     else:
-        user_parts.append("No readable website content was available; infer carefully from the company name and context.")
+        user_parts.append(
+            "No readable website content was available; infer carefully from the company name and context."
+        )
     if other_text.strip():
         sibling_label = "Ideal Customer Description" if field == "description" else "Company Description"
         user_parts.append(f"Additional context ({sibling_label}): {other_text.strip()}")
@@ -481,7 +493,9 @@ async def assist_company_field(
     normalized_url = _normalize_url(website)
 
     if mode == "enhance" and not clean_current:
-        raise AppError("empty_text", "Write a short draft in this field first so AI can enhance it.", status_code=422)
+        raise AppError(
+            "empty_text", "Write a short draft in this field first so AI can enhance it.", status_code=422
+        )
 
     if mode == "generate" and not normalized_url:
         raise AppError(
@@ -499,7 +513,8 @@ async def assist_company_field(
         if not website_context:
             raise AppError(
                 "website_unreadable",
-                "Could not read content from that website URL. Please check the link or write your draft manually.",
+                "Could not read content from that website URL. Please check the link or write your draft "
+                "manually.",
                 status_code=422,
             )
 
@@ -536,7 +551,8 @@ async def assist_company_field(
                         other_text=other_text,
                     )[1],
                     map_instruction=(
-                        "Extract what the company sells/does, its value proposition, target industries, and ideal buyers."
+                        "Extract what the company sells/does, its value proposition, target industries, and "
+                        "ideal buyers."
                     ),
                     output_model=_AssistResult,
                     desired_max_tokens=2000,
@@ -601,7 +617,9 @@ def _extract_uploaded_catalog_text(file_bytes: bytes, filename: str, mime_type: 
                     "Please upload a PDF, DOCX, TXT, MD, or CSV catalog.",
                     status_code=422,
                 ) from exc
-            raise AppError("extraction_failed", "Could not read text from this catalog file.", status_code=422) from exc
+            raise AppError(
+                "extraction_failed", "Could not read text from this catalog file.", status_code=422
+            ) from exc
 
     if not text.strip():
         raise AppError("empty_file", "No readable text was found in this catalog file.", status_code=422)
@@ -649,12 +667,17 @@ async def extract_offerings_from_source(
 
     system = (
         "You are an expert B2B product & service catalog analyst. "
-        "Extract the distinct offerings (both physical/digital products AND services such as rentals, subscriptions, "
+        "Extract the distinct offerings (both physical/digital products AND services such as rentals, "
+        "subscriptions, "
         "consulting, maintenance, SaaS, or agency packages) from the provided source. "
-        "For each item set `kind` to 'product' or 'service', provide a concise `name`, optional `price_range` if stated "
-        "(else null), optional `min_order` (MOQ for products or minimum commitment/scope for services, else null), "
-        "and a crisp 1-2 sentence `description`. Match the language of the source (Arabic if primarily Arabic, else English)."
+        "For each item set `kind` to 'product' or 'service', provide a concise `name`, optional "
+        "`price_range` if stated "
+        "(else null), optional `min_order` (MOQ for products or minimum commitment/scope for services, else "
+        "null), "
+        "and a crisp 1-2 sentence `description`. Match the language of the source (Arabic if primarily "
+        "Arabic, else English)."
     )
+
     def _build_offerings_user(ctx: str) -> str:
         parts: list[str] = []
         if clean_company:
@@ -682,7 +705,8 @@ async def extract_offerings_from_source(
                 source_text=source_text,
                 build_user_prompt=_build_offerings_user,
                 map_instruction=(
-                    "Extract every distinct product and service offered, including pricing, MOQ/commitment, and short description."
+                    "Extract every distinct product and service offered, including pricing, MOQ/commitment, "
+                    "and short description."
                 ),
                 output_model=_OfferingsResult,
                 desired_max_tokens=3000,
@@ -699,7 +723,8 @@ async def extract_offerings_from_source(
     if used_file:
         summary = f"Extracted {len(result.items)} item(s) from {filename or 'catalog'}"
     elif pages_count > 0:
-        summary = f"Extracted {len(result.items)} item(s) from website ({pages_count} page{'s' if pages_count > 1 else ''})"
+        plural = "s" if pages_count > 1 else ""
+        summary = f"Extracted {len(result.items)} item(s) from website ({pages_count} page{plural})"
     else:
         summary = f"Suggested {len(result.items)} item(s) from company info"
 
@@ -711,19 +736,23 @@ KnowledgeDocType = Literal["catalog", "pricing", "faq", "case_studies"]
 _DOC_SPECS: dict[KnowledgeDocType, tuple[str, str]] = {
     "catalog": (
         "company-catalog.md",
-        "a comprehensive Product & Service Catalog in Markdown covering offerings, features, specs, deliverables, and target use cases",
+        "a comprehensive Product & Service Catalog in Markdown covering offerings, features, specs, "
+        "deliverables, and target use cases",
     ),
     "pricing": (
         "pricing-packages.md",
-        "a structured Price List & Packages guide in Markdown covering pricing tiers, packages, MOQs/commitments, and commercial terms found on the site",
+        "a structured Price List & Packages guide in Markdown covering pricing tiers, packages, "
+        "MOQs/commitments, and commercial terms found on the site",
     ),
     "faq": (
         "faqs-objections.md",
-        "a B2B FAQs & Objection Handling document in Markdown answering common buyer questions about the offerings, onboarding, delivery/SLA, and support",
+        "a B2B FAQs & Objection Handling document in Markdown answering common buyer questions about the "
+        "offerings, onboarding, delivery/SLA, and support",
     ),
     "case_studies": (
         "case-studies-portfolio.md",
-        "a Case Studies & Portfolio summary in Markdown highlighting client types, solutions delivered, outcomes, and proof points found on the site",
+        "a Case Studies & Portfolio summary in Markdown highlighting client types, solutions delivered, "
+        "outcomes, and proof points found on the site",
     ),
 }
 
@@ -764,10 +793,13 @@ async def generate_knowledge_doc_from_website(
     system = (
         "You are an expert B2B GTM knowledge base architect. "
         f"Using the extracted website content, write {doc_goal}. "
-        "Ground every detail in the provided website content; if certain pricing or metrics are not stated on the site, "
+        "Ground every detail in the provided website content; if certain pricing or metrics are not stated "
+        "on the site, "
         "do not invent fake numbers—note what is available or mark as 'Contact for custom quote'. "
-        "Use clean Markdown headings and bullet points. Match Arabic if the website is primarily Arabic, else English."
+        "Use clean Markdown headings and bullet points. Match Arabic if the website is primarily Arabic, "
+        "else English."
     )
+
     def _build_knowledge_user(ctx: str) -> str:
         parts = [f"Website: {normalized_url}"]
         if company_name.strip():

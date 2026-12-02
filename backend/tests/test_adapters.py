@@ -122,8 +122,7 @@ def test_registry_real_mode_names_missing_tasks() -> None:
     with patch.object(registry.settings, "USE_MOCK_ADAPTERS", False):
         names = sorted(type(item).__name__ for item in registry.get_enrichers())  # P3-1 landed
         assert names == ["PlacesContactsEnricher", "WebsiteCrawlerEnricher"]
-        with pytest.raises(NotImplementedError, match=r"app\.adapters\.notify\.telegram.*P4-2"):
-            registry.get_notifier()
+        assert type(registry.get_notifier()).__name__ == "TelegramNotifier"  # P4-2 landed
 
 
 def test_registry_real_search_missing_module_is_clear() -> None:
@@ -204,14 +203,17 @@ class _ChannelSession:
 
 
 @pytest.mark.asyncio
-async def test_get_channel_mock_mode_never_looks_up_connection(monkeypatch: pytest.MonkeyPatch) -> None:
-    session = _ChannelSession(SimpleNamespace(status="disconnected"))
+async def test_get_channel_mock_mode_without_connected_row_returns_mock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Mock mode still reads the tenant's connection (a QR-linked WhatsApp or other connected channel
+    # is used for real); with no connected row it falls back to the mock.
+    session = _ChannelSession(SimpleNamespace(status="disconnected", config={}))
     monkeypatch.setattr(registry.settings, "USE_MOCK_ADAPTERS", True)
 
     channel = await registry.get_channel(session, uuid.uuid4(), ChannelType.WHATSAPP)
 
     assert isinstance(channel, MockChannelAdapter)
-    assert session.executed is False
 
 
 @pytest.mark.asyncio

@@ -101,3 +101,148 @@ async def receive(request: Request, session: AsyncSession = Depends(get_session)
         "unknown": unknown,
         "statuses": updated,
     }
+
+
+@router.post("/waha")
+async def receive_waha(request: Request, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """Receive inbound WhatsApp messages from WAHA QR-linked sessions."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import select
+
+    from app.core import lead_state
+    from app.core.phones import normalize_eg_phone
+    from app.models.enums import (
+        ChannelType,
+        LeadStatus,
+        MessageAuthor,
+        MessageDirection,
+        MessageKind,
+        MessageStatus,
+    )
+    from app.models.leads import Contact, Lead
+    from app.models.messaging import ChannelConnection, Conversation, Message
+
+    try:
+        data = await request.json()
+    except Exception:
+        return {"ok": False, "reason": "invalid_json"}
+
+    if not isinstance(data, dict) or data.get("event") != "message":
+        return {"ok": True, "ignored": True}
+
+    payload = data.get("payload") or {}
+    if payload.get("fromMe"):
+        return {"ok": True, "ignored": "from_me"}
+
+    session_name = str(data.get("session") or "")
+    raw_jid = str(payload.get("from") or "")
+    if raw_jid.endswith("@lid"):
+        alt = (payload.get("_data") or {}).get("key", {}).get("remoteJidAlt") or ""
+        if alt:
+            raw_jid = str(alt)
+    raw_from = raw_jid.split("@")[0]
+    body_text = str(payload.get("body") or "").strip()
+    msg_id = str(payload.get("id") or f"waha:{uuid.uuid4()}")
+    if not session_name or not raw_from or not body_text:
+        return {"ok": True, "ignored": "empty"}
+
+    conn = (
+        await session.execute(
+            select(ChannelConnection).where(
+                ChannelConnection.channel == ChannelType.WHATSAPP.value,
+                ChannelConnection.config["session_name"].astext == session_name,
+            )
+        )
+    ).scalar_one_or_none()
+    if conn is None:
+        return {"ok": True, "unknown_session": session_name}
+
+    existing = (
+        await session.execute(select(Message.id).where(Message.provider_message_id == msg_id).limit(1))
+    ).scalar_one_or_none()
+    if existing is not None:
+        return {"ok": True, "duplicate": True}
+
+    normalized = normalize_eg_phone(raw_from) or f"+{raw_from.lstrip('+')}"
+    # 1. Prefer the lead that most recently sent an outbound message to this phone (direct or demo-redirected)
+    lead_id = (
+        await session.execute(
+            select(Message.lead_id)
+            .where(
+                Message.tenant_id == conn.tenant_id,
+                Message.direction == MessageDirection.OUTBOUND.value,
+                Message.redirected_to.in_([normalized, raw_from]),
+            )
+            .order_by(Message.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if lead_id is None:
+        lead_id = (
+            await session.execute(
+                select(Contact.lead_id)
+                .join(Lead, Lead.id == Contact.lead_id)
+                .where(Contact.tenant_id == conn.tenant_id, Contact.value.in_([normalized, raw_from]))
+                .order_by(Lead.last_outbound_at.desc().nullslast(), Contact.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+    if lead_id is None:
+        return {"ok": True, "unknown_contact": normalized}
+
+    lead = await session.get(Lead, lead_id)
+    if lead is None:
+        return {"ok": True, "unknown_lead": True}
+
+    conv = (
+        await session.execute(
+            select(Conversation).where(
+                Conversation.tenant_id == conn.tenant_id,
+                Conversation.lead_id == lead.id,
+                Conversation.channel == ChannelType.WHATSAPP.value,
+            )
+        )
+    ).scalar_one_or_none()
+    now = datetime.now(UTC)
+    if conv is None:
+        conv = Conversation(
+            tenant_id=conn.tenant_id,
+            lead_id=lead.id,
+            channel=ChannelType.WHATSAPP.value,
+            contact_value=normalized,
+            window_expires_at=now + timedelta(hours=24),
+        )
+        session.add(conv)
+        await session.flush()
+    else:
+        conv.window_expires_at = now + timedelta(hours=24)
+
+    inbound_msg = Message(
+        tenant_id=conn.tenant_id,
+        conversation_id=conv.id,
+        lead_id=lead.id,
+        direction=MessageDirection.INBOUND.value,
+        channel=ChannelType.WHATSAPP.value,
+        author=MessageAuthor.LEAD.value,
+        kind=MessageKind.TEXT.value,
+        body=body_text,
+        status=MessageStatus.RECEIVED.value,
+        provider_message_id=msg_id,
+        sent_at=now,
+    )
+    session.add(inbound_msg)
+    lead.last_inbound_at = now
+    current = LeadStatus(lead.status)
+    if current != LeadStatus.REPLIED and lead_state.is_allowed(current, LeadStatus.REPLIED):
+        await lead_state.transition(session, lead, LeadStatus.REPLIED, reason="waha inbound", actor="system")
+    await session.commit()
+    await session.refresh(inbound_msg)
+
+    try:
+        await enqueue(
+            "job_handle_inbound", message_id=str(inbound_msg.id), _job_id=f"inbound:{inbound_msg.id}"
+        )
+    except Exception:
+        logger.exception("could not enqueue job_handle_inbound for %s", inbound_msg.id)
+    return {"ok": True, "message_id": str(inbound_msg.id)}

@@ -617,8 +617,16 @@ async def send_message_in(
     conv = await _conversation(session, lead)
     if message.conversation_id is None:
         message.conversation_id = conv.id
-    if message.kind == MessageKind.TEXT.value and not (
-        conv.window_expires_at is not None and conv.window_expires_at > now
+    wa_conn = await get_whatsapp_connection(session, message.tenant_id)
+    is_qr_linked = bool(
+        wa_conn is not None
+        and wa_conn.status == "connected"
+        and (wa_conn.config or {}).get("auth_mode") == "qr_linked"
+    )
+    if (
+        not is_qr_linked
+        and message.kind == MessageKind.TEXT.value
+        and not (conv.window_expires_at is not None and conv.window_expires_at > now)
     ):
         return await _finish(session, message, MessageStatus.FAILED, "window_closed")
 

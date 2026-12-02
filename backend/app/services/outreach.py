@@ -299,9 +299,19 @@ async def _process_lead(ctx: _Context, lead: Lead) -> None:
     if status == LeadStatus.ENRICHED and purpose != OutreachPurpose.FIRST_TOUCH:
         result.skip("bad_sequence")
         return
-    if status == LeadStatus.CONTACTED and purpose == OutreachPurpose.FIRST_TOUCH:
-        result.skip("bad_sequence")
-        return
+    if (
+        status == LeadStatus.CONTACTED
+        and purpose == OutreachPurpose.FIRST_TOUCH
+        and lead.last_outbound_at is not None
+    ):
+        followup_step = next(
+            (s for s in ctx.steps if s.get("purpose") == OutreachPurpose.FOLLOWUP.value), None
+        )
+        if followup_step is None:
+            result.skip("bad_sequence")
+            return
+        step = followup_step
+        purpose = OutreachPurpose.FOLLOWUP
 
     message, rationale = await _create_message(ctx, lead, step, purpose)
     if message is None:
@@ -340,6 +350,28 @@ async def _create_message(
     ctx: _Context, lead: Lead, step: dict[str, Any], purpose: OutreachPurpose
 ) -> tuple[Message | None, str]:
     session, settings = ctx.session, ctx.settings
+    is_qr_linked = bool(
+        ctx.connection is not None
+        and ctx.connection.status == "connected"
+        and (ctx.connection.config or {}).get("auth_mode") == "qr_linked"
+    )
+    if is_qr_linked:
+        link = messaging.assistant_link(settings, ctx.connection, lead)
+        draft = await personalizer.write_assisted(
+            ctx.run, profile=ctx.profile, icp=ctx.icp, lead=lead, step_purpose=purpose, assistant_link=link
+        )
+        message = await messaging.create_outbound(
+            session,
+            tenant_id=lead.tenant_id,
+            lead_id=lead.id,
+            purpose=purpose,
+            kind=MessageKind.TEXT,
+            body=draft.text,
+            needs_approval=needs_approval(settings, purpose),
+            agent_run_id=ctx.run.run_id,
+        )
+        return message, draft.rationale
+
     if settings.first_touch_mode == FirstTouchMode.ASSISTED.value:
         link = messaging.assistant_link(settings, ctx.connection, lead)
         assisted = await personalizer.write_assisted(
@@ -427,3 +459,62 @@ async def reject(
         lead.agent_paused = True
         await session.flush()
     return message
+
+
+async def trigger_lead_outreach(
+    session: AsyncSession,
+    settings: BusinessSettings,
+    lead_id: uuid.UUID,
+    *,
+    now: datetime,
+) -> TickResult:
+    """Manually trigger outreach drafting/sending for a single lead right now."""
+    from app.core.errors import AppError
+
+    result = TickResult(settings.tenant_id)
+    lead = (
+        await session.execute(select(Lead).where(Lead.id == lead_id, Lead.tenant_id == settings.tenant_id))
+    ).scalar_one_or_none()
+    if lead is None:
+        raise AppError("not_found", "Lead not found.", 404)
+    if lead.status == LeadStatus.OPTED_OUT.value:
+        raise AppError("opted_out", "This lead has opted out of outreach.", 400)
+    if lead.agent_paused:
+        raise AppError("agent_paused", "Resume the agent for this lead before starting outreach.", 400)
+    if lead.status not in DUE_STATUSES:
+        raise AppError(
+            "lead_not_ready",
+            f"Lead status is '{lead.status}'. Add a phone number (status 'enriched') before starting "
+            f"outreach.",
+            400,
+        )
+    active = await icp_service.get_active_icp(session, settings.tenant_id)
+    if active is None:
+        raise AppError("no_active_icp", "Generate an ICP before running outreach.", 400)
+
+    async with agent_run(
+        settings.tenant_id,
+        AgentRunKind.OUTREACH_TICK,
+        trigger="manual",
+        input={"lead_id": str(lead_id), "mode": settings.first_touch_mode},
+    ) as run:
+        result.run_id = run.run_id
+        ctx = _Context(
+            session=session,
+            settings=settings,
+            profile=CompanyProfile.model_validate(active.company_profile),
+            icp=ICP.model_validate(active.icp),
+            steps=_steps(settings),
+            connection=await messaging.get_whatsapp_connection(session, settings.tenant_id),
+            now=now,
+            run=run,
+            result=result,
+        )
+        try:
+            await _process_lead(ctx, lead)
+        except LLM_ERRORS as exc:
+            result.skip("ai_error")
+            await run.step(StepType.ERROR, "outreach.ai_error", output={"error": str(exc)}, lead_id=lead.id)
+        run.output_summary = {"created": result.created, "skipped": result.skipped}
+        await session.commit()
+    return result

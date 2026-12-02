@@ -11,10 +11,13 @@ The access token is stored encrypted (app.core.crypto) and is never returned. On
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
+from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends
+import jwt
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,6 +58,9 @@ class TemplateOut(BaseModel):
 class ChannelOut(BaseModel):
     channel: str
     status: str  # connected | error | disconnected
+    provider: str | None = None
+    account_label: str | None = None
+    auth_mode: str | None = None
     phone_number_id: str | None = None
     waba_id: str | None = None
     display_phone_number: str | None = None
@@ -133,15 +139,26 @@ async def _templates(session: AsyncSession, tenant_id: uuid.UUID) -> list[Messag
 
 
 async def _channel_out(
-    session: AsyncSession, tenant_id: uuid.UUID, row: ChannelConnection | None
+    session: AsyncSession,
+    tenant_id: uuid.UUID,
+    row: ChannelConnection | None,
+    *,
+    channel_name: str = ChannelType.WHATSAPP.value,
 ) -> ChannelOut:
-    templates = [_template_out(t) for t in await _templates(session, tenant_id)]
+    templates = (
+        [_template_out(t) for t in await _templates(session, tenant_id)]
+        if channel_name == ChannelType.WHATSAPP.value
+        else []
+    )
     if row is None:
-        return ChannelOut(channel=ChannelType.WHATSAPP.value, status="disconnected", templates=templates)
+        return ChannelOut(channel=channel_name, status="disconnected", templates=templates)
     config: dict[str, Any] = row.config or {}
     return ChannelOut(
         channel=row.channel,
         status=row.status,
+        provider=config.get("provider"),
+        account_label=config.get("account_label") or config.get("display_phone_number"),
+        auth_mode=config.get("auth_mode"),
         phone_number_id=config.get("phone_number_id"),
         waba_id=config.get("waba_id"),
         display_phone_number=config.get("display_phone_number"),
@@ -181,16 +198,342 @@ async def sync_templates(session: AsyncSession, tenant_id: uuid.UUID) -> list[Me
 # ---------------------------------------------------------------------------------------------- routes
 
 
+ORDERED_CHANNELS = (
+    ChannelType.WHATSAPP,
+    ChannelType.TELEGRAM,
+    ChannelType.FACEBOOK,
+    ChannelType.INSTAGRAM,
+    ChannelType.TWITTER,
+    ChannelType.EMAIL,
+    ChannelType.PHONE,
+)
+
+
+class AuthorizeChannelIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    provider: str | None = Field(default=None, max_length=60)
+    account_label: str | None = Field(default=None, max_length=160)
+    auth_mode: str | None = Field(default=None, max_length=60)
+    config: dict[str, Any] = Field(default_factory=dict)
+    secrets: dict[str, Any] = Field(default_factory=dict)
+
+
 @router.get("", response_model=ChannelsOut)
 async def list_channels(
     user: CurrentUser = Depends(get_current_user), session: AsyncSession = Depends(get_session)
 ) -> ChannelsOut:
-    row = await get_whatsapp_connection(session, user.tenant_id)
+    rows = (
+        (
+            await session.execute(
+                select(ChannelConnection).where(ChannelConnection.tenant_id == user.tenant_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_channel = {row.channel: row for row in rows}
+    items = [
+        await _channel_out(
+            session,
+            user.tenant_id,
+            by_channel.get(ch.value),
+            channel_name=ch.value,
+        )
+        for ch in ORDERED_CHANNELS
+    ]
     return ChannelsOut(
-        items=[await _channel_out(session, user.tenant_id, row)],
+        items=items,
         webhook_url=webhook_url(),
         verify_token_configured=bool(app_settings.WHATSAPP_VERIFY_TOKEN),
         app_secret_configured=bool(app_settings.WHATSAPP_APP_SECRET),
+    )
+
+
+@router.post("/{channel}/authorize", response_model=ChannelOut)
+async def authorize_channel(
+    channel: ChannelType,
+    body: AuthorizeChannelIn,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> ChannelOut:
+    """Connect/authorize any communication channel for this tenant."""
+    _owner(user)
+    row = (
+        await session.execute(
+            select(ChannelConnection).where(
+                ChannelConnection.tenant_id == user.tenant_id,
+                ChannelConnection.channel == channel.value,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = ChannelConnection(tenant_id=user.tenant_id, channel=channel.value)
+        session.add(row)
+
+    config: dict[str, Any] = {**body.config}
+    if body.provider:
+        config["provider"] = body.provider
+    if body.account_label:
+        config["account_label"] = body.account_label
+    if body.auth_mode:
+        config["auth_mode"] = body.auth_mode
+    if channel == ChannelType.WHATSAPP and body.account_label and "display_phone_number" not in config:
+        config["display_phone_number"] = body.account_label
+
+    if body.secrets:
+        try:
+            row.secrets_encrypted = encrypt_json(body.secrets)
+        except CryptoError as exc:
+            raise AppError("encryption_not_configured", str(exc), 500) from exc
+
+    if channel == ChannelType.TELEGRAM and body.secrets.get("token"):
+        from app.adapters.channels.telegram_channel import TelegramChannelAdapter
+
+        ok, detail = await TelegramChannelAdapter(bot_token=str(body.secrets["token"])).check_connection()
+        if not ok:
+            raise AppError("telegram_invalid_token", f"Telegram verification failed: {detail}", 400)
+        config["account_label"] = detail
+
+    row.config = config
+    row.status = "connected"
+    row.last_error = None
+    row.last_checked_at = datetime.now(UTC)
+    await session.commit()
+    await session.refresh(row)
+    return await _channel_out(session, user.tenant_id, row, channel_name=channel.value)
+
+
+EMAIL_OAUTH_CONNECTIONS = {
+    "google": ("google-oauth2", "google_gmail", "https://mail.google.com/"),
+    "microsoft": ("windowslive", "microsoft_outlook", "Mail.Send offline_access"),
+}
+
+
+@router.get("/email/oauth/{provider}")
+async def start_email_oauth(
+    provider: Literal["google", "microsoft"],
+    user: CurrentUser = Depends(get_current_user),
+) -> RedirectResponse:
+    """Start Auth0 OAuth consent popup for connecting Gmail or Microsoft Outlook."""
+    from app.core.security import is_auth0_configured
+
+    _owner(user)
+    if not is_auth0_configured():
+        raise AppError("auth0_not_configured", "Auth0 credentials are not configured in .env.", 503)
+
+    connection, provider_key, conn_scope = EMAIL_OAUTH_CONNECTIONS[provider]
+    state = jwt.encode(
+        {
+            "tenant_id": str(user.tenant_id),
+            "user_id": str(user.user_id),
+            "provider": provider_key,
+            "exp": datetime.now(UTC) + timedelta(minutes=10),
+        },
+        app_settings.JWT_SECRET,
+        algorithm="HS256",
+    )
+    callback_url = f"{app_settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/channels/email/oauth/callback"
+    params = urlencode(
+        {
+            "response_type": "code",
+            "client_id": app_settings.AUTH0_CLIENT_ID,
+            "redirect_uri": callback_url,
+            "scope": "openid profile email offline_access",
+            "connection": connection,
+            "connection_scope": conn_scope,
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": state,
+        }
+    )
+    return RedirectResponse(url=f"https://{app_settings.AUTH0_DOMAIN}/authorize?{params}", status_code=302)
+
+
+@router.get("/email/oauth/callback", response_class=HTMLResponse)
+async def email_oauth_callback(
+    code: str = Query(...),
+    state: str = Query(...),
+    session: AsyncSession = Depends(get_session),
+) -> HTMLResponse:
+    """Complete Auth0 Email OAuth popup and notify parent window via postMessage."""
+    from app.core.security import auth0_exchange_code_with_tokens
+
+    try:
+        claims = jwt.decode(state, app_settings.JWT_SECRET, algorithms=["HS256"])
+        tenant_id = uuid.UUID(claims["tenant_id"])
+        provider_key = str(claims["provider"])
+    except Exception as exc:
+        raise AppError("invalid_state", "Invalid or expired OAuth state.", 400) from exc
+
+    callback_url = f"{app_settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/channels/email/oauth/callback"
+    tokens, userinfo = await auth0_exchange_code_with_tokens(code=code, redirect_uri=callback_url)
+    email = str(userinfo.get("email") or userinfo.get("name") or "connected-email")
+
+    row = (
+        await session.execute(
+            select(ChannelConnection).where(
+                ChannelConnection.tenant_id == tenant_id,
+                ChannelConnection.channel == ChannelType.EMAIL.value,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = ChannelConnection(tenant_id=tenant_id, channel=ChannelType.EMAIL.value)
+        session.add(row)
+
+    row.config = {
+        "provider": provider_key,
+        "account_label": email,
+        "auth_mode": "auth0_oauth",
+    }
+    row.secrets_encrypted = encrypt_json(
+        {
+            "access_token": tokens.get("access_token"),
+            "refresh_token": tokens.get("refresh_token"),
+        }
+    )
+    row.status = "connected"
+    row.last_error = None
+    row.last_checked_at = datetime.now(UTC)
+    await session.commit()
+
+    return HTMLResponse(
+        content=f"""<!doctype html>
+<html><body style="font-family:sans-serif;text-align:center;padding:40px;">
+<h3>Email Connected ({email})</h3>
+<p>You can close this window.</p>
+<script>
+if (window.opener) {{
+  window.opener.postMessage({{ type: "nexus:channel-authorized", channel: "email", email: {email!r} }}, "*");
+}}
+window.close();
+</script>
+</body></html>"""
+    )
+
+
+@router.get("/{channel}/oauth-info")
+async def channel_oauth_info(
+    channel: Literal["facebook", "instagram", "twitter"],
+    user: CurrentUser = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return OAuth authorize URL when developer app keys are set, or clear limitation details."""
+    _owner(user)
+    if channel in ("facebook", "instagram"):
+        if app_settings.META_APP_ID:
+            scope = (
+                "pages_messaging,pages_manage_metadata"
+                if channel == "facebook"
+                else "instagram_basic,instagram_manage_messages"
+            )
+            redirect_uri = (
+                f"{app_settings.PUBLIC_BASE_URL.rstrip('/')}/api/v1/channels/{channel}/oauth/callback"
+            )
+            query = urlencode(
+                {"client_id": app_settings.META_APP_ID, "redirect_uri": redirect_uri, "scope": scope}
+            )
+            url = f"https://www.facebook.com/v20.0/dialog/oauth?{query}"
+            return {"configured": True, "auth_url": url}
+        return {
+            "configured": False,
+            "limitation": "Meta OAuth popup requires META_APP_ID & META_APP_SECRET in .env plus Meta App "
+            "Review for external pages.",
+        }
+    if app_settings.TWITTER_CLIENT_ID:
+        return {"configured": True, "auth_url": ""}
+    return {
+        "configured": False,
+        "limitation": "X (Twitter) DM API requires TWITTER_CLIENT_ID & paid X API Basic+ tier (Free tier "
+        "blocks DMs).",
+    }
+
+
+@router.delete("/{channel}", response_model=ChannelOut)
+async def disconnect_channel(
+    channel: ChannelType,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> ChannelOut:
+    """Disconnect a channel and clear its stored secrets."""
+    _owner(user)
+    row = (
+        await session.execute(
+            select(ChannelConnection).where(
+                ChannelConnection.tenant_id == user.tenant_id,
+                ChannelConnection.channel == channel.value,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is not None:
+        row.status = "disconnected"
+        row.secrets_encrypted = None
+        row.last_error = None
+        row.last_checked_at = datetime.now(UTC)
+        await session.commit()
+        await session.refresh(row)
+    return await _channel_out(session, user.tenant_id, row, channel_name=channel.value)
+
+
+class WhatsAppQROut(BaseModel):
+    status: str  # STARTING | SCAN_QR_CODE | WORKING | FAILED | UNAVAILABLE
+    qr_data_url: str | None = None
+    me: dict[str, Any] | None = None
+    waha_available: bool = True
+    error: str | None = None
+
+
+@router.get("/whatsapp/qr", response_model=WhatsAppQROut)
+async def whatsapp_qr_status(
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> WhatsAppQROut:
+    """Start/poll the tenant's WAHA WhatsApp QR session and auto-save when scanned."""
+    _owner(user)
+    from app.adapters.channels.waha import WhatsAppQRAdapter
+
+    session_name = f"tenant_{str(user.tenant_id).replace('-', '')}"
+    adapter = WhatsAppQRAdapter(session_name=session_name)
+    try:
+        state = await adapter.get_session_state()
+    except Exception as exc:
+        return WhatsAppQROut(
+            status="UNAVAILABLE",
+            waha_available=False,
+            error=f"WAHA gateway unreachable: {exc}",
+        )
+
+    if state["status"] == "WORKING":
+        me = state.get("me") or {}
+        phone = str(me.get("id") or "").split("@")[0]
+        label = (
+            f"+{phone}"
+            if phone and not phone.startswith("+")
+            else (phone or str(me.get("pushName") or "WhatsApp QR"))
+        )
+        row = await get_whatsapp_connection(session, user.tenant_id)
+        if row is None:
+            row = ChannelConnection(tenant_id=user.tenant_id, channel=ChannelType.WHATSAPP.value)
+            session.add(row)
+        row.config = {
+            "provider": "whatsapp_qr",
+            "auth_mode": "qr_linked",
+            "session_name": session_name,
+            "tenant_id": str(user.tenant_id),
+            "account_label": label,
+            "display_phone_number": label,
+            "verified_name": me.get("pushName"),
+        }
+        row.status = "connected"
+        row.last_error = None
+        row.last_checked_at = datetime.now(UTC)
+        await session.commit()
+
+    return WhatsAppQROut(
+        status=state["status"],
+        qr_data_url=state.get("qr_data_url"),
+        me=state.get("me"),
+        waha_available=True,
     )
 
 

@@ -54,6 +54,12 @@ class Settings(BaseSettings):
     WHATSAPP_APP_SECRET: str = ""
     WHATSAPP_VERIFY_TOKEN: str = ""
     WHATSAPP_GRAPH_VERSION: str = ""
+    WAHA_BASE_URL: str = "http://127.0.0.1:3005"
+    WAHA_API_KEY: str = ""
+    META_APP_ID: str = ""
+    META_APP_SECRET: str = ""
+    TWITTER_CLIENT_ID: str = ""
+    TWITTER_CLIENT_SECRET: str = ""
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_BOT_USERNAME: str = ""
 

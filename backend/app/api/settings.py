@@ -38,7 +38,11 @@ from app.schemas.settings import (
     SettingsOut,
     SettingsUpdate,
 )
-from app.services.company_assist import assist_company_field, extract_offerings_from_source, get_ai_quota_summary
+from app.services.company_assist import (
+    assist_company_field,
+    extract_offerings_from_source,
+    get_ai_quota_summary,
+)
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
@@ -217,7 +221,9 @@ async def resolve_geo_circle(
             return explicit
         if nlat is not None and nlon is not None:
             for _area, s_name, b in parsed_states:
-                if float(b["minlat"]) <= nlat <= float(b["maxlat"]) and float(b["minlon"]) <= nlon <= float(b["maxlon"]):
+                if float(b["minlat"]) <= nlat <= float(b["maxlat"]) and float(b["minlon"]) <= nlon <= float(
+                    b["maxlon"]
+                ):
                     return s_name
         return center_state
 
@@ -229,7 +235,9 @@ async def resolve_geo_circle(
             continue
         nlat = node.get("lat")
         nlon = node.get("lon")
-        st = _state_for_node(tags, float(nlat) if nlat is not None else None, float(nlon) if nlon is not None else None)
+        st = _state_for_node(
+            tags, float(nlat) if nlat is not None else None, float(nlon) if nlon is not None else None
+        )
         bucket = grouped.setdefault(st, [])
         if place_name[:80] not in bucket and len(bucket) < 30:
             bucket.append(place_name[:80])

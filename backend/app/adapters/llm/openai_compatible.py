@@ -256,7 +256,9 @@ class OpenAICompatibleProvider:
                         **self._request(**args, strict=False, use_response_format=True)
                     )
                 except (openai.BadRequestError, openai.UnprocessableEntityError) as exc2:
-                    logger.info("model %s rejected json_object (%s); falling back to plain prompt JSON", model, exc2)
+                    logger.info(
+                        "model %s rejected json_object (%s); falling back to plain prompt JSON", model, exc2
+                    )
                     if "extra" in str(exc2).lower() or "response_format" in str(exc2).lower():
                         self._no_response_format.add(model)
                     try:
@@ -268,7 +270,9 @@ class OpenAICompatibleProvider:
                 except openai.OpenAIError as exc2:
                     raise _map_error(exc2) from exc2
             else:
-                logger.info("model %s rejected json_object (%s); falling back to plain prompt JSON", model, exc)
+                logger.info(
+                    "model %s rejected json_object (%s); falling back to plain prompt JSON", model, exc
+                )
                 if "extra" in str(exc).lower() or "response_format" in str(exc).lower():
                     self._no_response_format.add(model)
                 try:

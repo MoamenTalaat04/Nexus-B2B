@@ -84,6 +84,10 @@ class ChannelType(StrEnum):
     WHATSAPP = "whatsapp"
     TELEGRAM = "telegram"
     EMAIL = "email"
+    FACEBOOK = "facebook"
+    INSTAGRAM = "instagram"
+    TWITTER = "twitter"
+    PHONE = "phone"
 
 
 class ContactType(StrEnum):

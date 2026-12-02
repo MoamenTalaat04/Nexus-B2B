@@ -18,7 +18,9 @@ async def run_case(case: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
         tone="friendly",
         allowed_offers="Standard B2B wholesale pricing",
         max_discount_percent=int(case.get("max_discount_percent", 10)),
-        products=[{"name": "Wholesale Package", "price_range": "500 EGP", "description": "Standard B2B pack"}],
+        products=[
+            {"name": "Wholesale Package", "price_range": "500 EGP", "description": "Standard B2B pack"}
+        ],
     )
     classification = ReplyClassification(
         intent=ReplyIntent.WANTS_OFFER,

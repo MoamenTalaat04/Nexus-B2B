@@ -218,6 +218,14 @@ async def auth0_verify_email_otp(*, email: str, otp: str) -> dict[str, Any]:
 
 async def auth0_exchange_code(*, code: str, redirect_uri: str) -> dict[str, Any]:
     """Exchange OAuth authorization code for tokens and fetch Auth0 userinfo."""
+    _tokens, userinfo = await auth0_exchange_code_with_tokens(code=code, redirect_uri=redirect_uri)
+    return userinfo
+
+
+async def auth0_exchange_code_with_tokens(
+    *, code: str, redirect_uri: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Like `auth0_exchange_code`, but also returns the token response (access/refresh tokens)."""
     token_url = f"https://{settings.AUTH0_DOMAIN}/oauth/token"
     async with httpx.AsyncClient(timeout=15.0) as client:
         token_res = await client.post(
@@ -232,11 +240,11 @@ async def auth0_exchange_code(*, code: str, redirect_uri: str) -> dict[str, Any]
         )
         if token_res.status_code >= 400:
             raise AppError("oauth_failed", "Could not exchange OAuth authorization code", status_code=401)
-        tokens = token_res.json()
+        tokens = dict(token_res.json())
         userinfo_res = await client.get(
             f"https://{settings.AUTH0_DOMAIN}/userinfo",
             headers={"Authorization": f"Bearer {tokens['access_token']}"},
         )
         if userinfo_res.status_code >= 400:
             raise AppError("oauth_failed", "Could not fetch Auth0 user profile", status_code=401)
-        return dict(userinfo_res.json())
+        return tokens, dict(userinfo_res.json())

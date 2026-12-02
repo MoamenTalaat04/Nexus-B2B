@@ -250,7 +250,8 @@ async def test_llm_provider(
                     latency_ms=int((time.perf_counter() - started) * 1000),
                     models_count=len(model_ids),
                     model_checked=row.model_smart,
-                    error=f"HTTP 404: Configured model '{row.model_smart}' not found. Available: {', '.join(model_ids[:5])}",
+                    error=f"HTTP 404: Configured model '{row.model_smart}' not found. Available: "
+                    f"{', '.join(model_ids[:5])}",
                 )
 
             # 5. Send a real non-streaming chat completion request
@@ -272,7 +273,9 @@ async def test_llm_provider(
                     err_json = chat_res.json()
                     if isinstance(err_json, dict):
                         err_obj = err_json.get("error", err_json)
-                        err_msg = str(err_obj.get("message", "") if isinstance(err_obj, dict) else err_obj)[:200]
+                        err_msg = str(err_obj.get("message", "") if isinstance(err_obj, dict) else err_obj)[
+                            :200
+                        ]
                 except ValueError:
                     err_msg = chat_res.text[:200]
                 return LlmProviderTestOut(

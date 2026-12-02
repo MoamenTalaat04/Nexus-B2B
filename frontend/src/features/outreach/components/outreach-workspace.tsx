@@ -81,6 +81,7 @@ export function OutreachWorkspace() {
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [tickBusy, setTickBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -236,6 +237,35 @@ export function OutreachWorkspace() {
     }
   }
 
+  async function handleRunOutreachNow() {
+    setTickBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.post<{
+        created: number;
+        skipped: Record<string, number>;
+        reason: string | null;
+      }>("/outreach/tick", {});
+      if (res.created > 0) {
+        setNotice(`Generated ${res.created} outreach message(s).`);
+      } else if (res.reason) {
+        setNotice(`No messages generated (${res.reason.replace(/_/g, " ")}).`);
+      } else {
+        const reasons = Object.entries(res.skipped)
+          .map(([k, v]) => `${k}: ${v}`)
+          .join(", ");
+        setNotice(reasons ? `Skipped (${reasons}).` : "No due leads to message right now.");
+      }
+      await loadAll();
+      notifySidebarBadge();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not run outreach tick.");
+    } finally {
+      setTickBusy(false);
+    }
+  }
+
   const capPct = dailyCap > 0 ? Math.min(100, Math.round((sentToday / dailyCap) * 100)) : 0;
 
   return (
@@ -249,18 +279,30 @@ export function OutreachWorkspace() {
           </p>
         </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setLoading(true);
-            void loadAll();
-          }}
-        >
-          <RefreshCw className={cn("mr-1.5 size-3.5", loading && "animate-spin")} />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            disabled={tickBusy}
+            onClick={() => void handleRunOutreachNow()}
+            className="bg-gradient-to-r from-[#10B981] to-[#84CC16] font-semibold text-[#0A140C]"
+          >
+            {tickBusy ? <Loader2 className="mr-1.5 size-3.5 animate-spin" /> : <Sparkles className="mr-1.5 size-3.5" />}
+            {tickBusy ? "Generating..." : "Generate Outreach Now"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLoading(true);
+              void loadAll();
+            }}
+          >
+            <RefreshCw className={cn("mr-1.5 size-3.5", loading && "animate-spin")} />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {/* Daily Cap Banner */}

@@ -355,7 +355,9 @@ async def simulate_inbound_reply(
 
     conv = (
         await session.execute(
-            select(Conversation).where(Conversation.lead_id == lead.id, Conversation.tenant_id == user.tenant_id)
+            select(Conversation).where(
+                Conversation.lead_id == lead.id, Conversation.tenant_id == user.tenant_id
+            )
         )
     ).scalar_one_or_none()
     now = datetime.now(UTC)
@@ -389,9 +391,51 @@ async def simulate_inbound_reply(
     lead.last_inbound_at = now
     current = LeadStatus(lead.status)
     if current != LeadStatus.REPLIED and lead_state.is_allowed(current, LeadStatus.REPLIED):
-        await lead_state.transition(session, lead, LeadStatus.REPLIED, reason="simulated inbound", actor="user")
+        await lead_state.transition(
+            session, lead, LeadStatus.REPLIED, reason="simulated inbound", actor="user"
+        )
     await session.commit()
     await session.refresh(inbound_msg)
 
     pipeline_result = await process_inbound_message(inbound_msg.id)
     return SimulateInboundOut(inbound_message_id=inbound_msg.id, pipeline=pipeline_result)
+
+
+class OutreachTickOut(BaseModel):
+    created: int
+    skipped: dict[str, int]
+    reason: str | None = None
+    run_id: uuid.UUID | None = None
+
+
+@router.post("/tick", response_model=OutreachTickOut)
+async def run_outreach_tick_now(
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> OutreachTickOut:
+    """Manually trigger an outreach pass for the current tenant immediately."""
+    settings = await get_settings_for(session, user.tenant_id)
+    res = await outreach.tick_tenant(session, settings, now=datetime.now(UTC))
+    return OutreachTickOut(
+        created=res.created,
+        skipped=res.skipped,
+        reason=res.reason,
+        run_id=res.run_id,
+    )
+
+
+@router.post("/leads/{lead_id}/start", response_model=OutreachTickOut)
+async def start_lead_outreach_now(
+    lead_id: uuid.UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> OutreachTickOut:
+    """Manually trigger outreach drafting/sending for a single lead right now."""
+    settings = await get_settings_for(session, user.tenant_id)
+    res = await outreach.trigger_lead_outreach(session, settings, lead_id, now=datetime.now(UTC))
+    return OutreachTickOut(
+        created=res.created,
+        skipped=res.skipped,
+        reason=res.reason,
+        run_id=res.run_id,
+    )

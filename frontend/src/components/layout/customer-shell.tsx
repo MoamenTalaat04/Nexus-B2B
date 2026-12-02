@@ -119,13 +119,43 @@ export function CustomerShell({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [pendingOutreach, setPendingOutreach] = useState(0);
+  const [notifications, setNotifications] = useState<
+    {
+      id: string;
+      lead_id: string | null;
+      kind: string;
+      title: string;
+      body: string;
+      read_at: string | null;
+      created_at: string;
+    }[]
+  >([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
 
   const refreshOutreachBadge = useCallback(async () => {
     try {
-      const res = await api.get<{ total: number }>("/outreach/queue", {
-        suppressUnauthorizedRedirect: true,
-      });
-      setPendingOutreach(res.total ?? 0);
+      const [qRes, nRes] = await Promise.all([
+        api.get<{ total: number }>("/outreach/queue", {
+          suppressUnauthorizedRedirect: true,
+        }),
+        api.get<{
+          items: {
+            id: string;
+            lead_id: string | null;
+            kind: string;
+            title: string;
+            body: string;
+            read_at: string | null;
+            created_at: string;
+          }[];
+          unread_count: number;
+        }>("/notifications?page_size=8", {
+          suppressUnauthorizedRedirect: true,
+        }),
+      ]);
+      setPendingOutreach(qRes.total ?? 0);
+      setNotifications(nRes.items ?? []);
+      setUnreadNotifications(nRes.unread_count ?? 0);
     } catch {
       // Ignore badge fetch errors when offline or unauthenticated
     }
@@ -133,12 +163,30 @@ export function CustomerShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    api
-      .get<{ total: number }>("/outreach/queue", {
+    Promise.all([
+      api.get<{ total: number }>("/outreach/queue", {
         suppressUnauthorizedRedirect: true,
-      })
-      .then((res) => {
-        if (active) setPendingOutreach(res.total ?? 0);
+      }),
+      api.get<{
+        items: {
+          id: string;
+          lead_id: string | null;
+          kind: string;
+          title: string;
+          body: string;
+          read_at: string | null;
+          created_at: string;
+        }[];
+        unread_count: number;
+      }>("/notifications?page_size=8", {
+        suppressUnauthorizedRedirect: true,
+      }),
+    ])
+      .then(([qRes, nRes]) => {
+        if (!active) return;
+        setPendingOutreach(qRes.total ?? 0);
+        setNotifications(nRes.items ?? []);
+        setUnreadNotifications(nRes.unread_count ?? 0);
       })
       .catch(() => {
         // Ignore badge fetch errors when offline or unauthenticated
@@ -147,6 +195,27 @@ export function CustomerShell({ children }: { children: ReactNode }) {
       active = false;
     };
   }, [pathname]);
+
+  async function handleNotificationClick(id: string, leadId: string | null) {
+    try {
+      await api.post(`/notifications/${id}/read`, {});
+      void refreshOutreachBadge();
+    } catch {
+      // Ignore
+    }
+    if (leadId) {
+      router.push(`/leads/${leadId}`);
+    }
+  }
+
+  async function handleMarkAllRead() {
+    try {
+      await api.post("/notifications/read-all", {});
+      void refreshOutreachBadge();
+    } catch {
+      // Ignore
+    }
+  }
 
   useEffect(() => {
     const handler = () => void refreshOutreachBadge();
@@ -232,9 +301,56 @@ export function CustomerShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" aria-label="Notifications" className="rounded-full">
-              <Bell className="size-4 text-muted-foreground" />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button variant="ghost" size="icon" aria-label="Notifications" className="relative rounded-full">
+                    <Bell className="size-4 text-muted-foreground" />
+                    {unreadNotifications > 0 && (
+                      <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white">
+                        {unreadNotifications > 9 ? "9+" : unreadNotifications}
+                      </span>
+                    )}
+                  </Button>
+                }
+              />
+              <DropdownMenuContent align="end" className="w-80">
+                <div className="flex items-center justify-between px-3 py-2">
+                  <span className="text-xs font-bold text-foreground">Notifications</span>
+                  {unreadNotifications > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkAllRead()}
+                      className="text-[11px] font-semibold text-primary hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <DropdownMenuSeparator />
+                {notifications.length === 0 ? (
+                  <div className="px-3 py-6 text-center text-xs text-muted-foreground">No notifications yet.</div>
+                ) : (
+                  <div className="max-h-72 overflow-y-auto">
+                    {notifications.map((n) => (
+                      <DropdownMenuItem
+                        key={n.id}
+                        onClick={() => void handleNotificationClick(n.id, n.lead_id)}
+                        className="flex cursor-pointer flex-col items-start gap-0.5 px-3 py-2"
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className={cn("truncate text-xs", n.read_at ? "font-medium" : "font-bold text-foreground")}>
+                            {n.title}
+                          </span>
+                          {!n.read_at && <span className="size-2 shrink-0 rounded-full bg-amber-500" />}
+                        </div>
+                        {n.body && <span className="line-clamp-2 text-[11px] text-muted-foreground">{n.body}</span>}
+                      </DropdownMenuItem>
+                    ))}
+                  </div>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
 
             <ThemeToggle />
 
