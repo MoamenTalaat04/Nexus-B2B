@@ -59,7 +59,6 @@ class SettingsOut(BaseModel):
     sequence_steps: list[SequenceStepItem]
     demo_mode: bool
     demo_whitelist: list[str]
-    telegram_connected: bool
     onboarding_completed: bool
 
 
@@ -113,7 +112,6 @@ def _to_out(s: Any) -> SettingsOut:
         sequence_steps=[SequenceStepItem(**st) for st in s.sequence_steps],
         demo_mode=s.demo_mode,
         demo_whitelist=list(s.demo_whitelist),
-        telegram_connected=bool(s.telegram_chat_id),
         onboarding_completed=s.onboarding_completed,
     )
 

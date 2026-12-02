@@ -97,6 +97,4 @@ class BusinessSettings(UUIDPkMixin, TimestampMixin, Base):
     demo_whitelist: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, server_default=text("'[]'::jsonb")
     )
-    telegram_chat_id: Mapped[str | None] = mapped_column(Text, nullable=True)
-    telegram_link_code: Mapped[str | None] = mapped_column(Text, nullable=True)
     onboarding_completed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))

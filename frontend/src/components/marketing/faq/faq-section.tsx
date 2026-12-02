@@ -29,7 +29,7 @@ const FAQS = [
   },
   {
     q: "Which integrations are available?",
-    a: "NEXUS integrates with WhatsApp Cloud API for messaging, Telegram for instant owner notifications and lead escalation, and Google Places for discovery.",
+    a: "NEXUS messages leads only on WhatsApp (Cloud API or a QR-linked device), alerts you about hot leads in the dashboard, and uses Google Places for discovery.",
   },
   {
     q: "Is there a free trial?",

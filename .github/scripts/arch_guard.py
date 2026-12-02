@@ -36,7 +36,6 @@ R4_KNOWN = {
     ("backend/app/services/search_registry.py", "app.adapters.search.live_sources"),
     ("backend/app/services/llm_registry.py", "app.adapters.llm.openai_compatible"),
     ("backend/app/api/webhooks_whatsapp.py", "app.adapters.channels.whatsapp_cloud"),
-    ("backend/app/api/channels.py", "app.adapters.channels.telegram_channel"),
     ("backend/app/api/channels.py", "app.adapters.channels.waha"),
 }
 

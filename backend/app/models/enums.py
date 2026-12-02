@@ -81,13 +81,7 @@ class StepType(StrEnum):
 
 
 class ChannelType(StrEnum):
-    WHATSAPP = "whatsapp"
-    TELEGRAM = "telegram"
-    EMAIL = "email"
-    FACEBOOK = "facebook"
-    INSTAGRAM = "instagram"
-    TWITTER = "twitter"
-    PHONE = "phone"
+    WHATSAPP = "whatsapp"  # the only outbound/inbound messaging channel
 
 
 class ContactType(StrEnum):

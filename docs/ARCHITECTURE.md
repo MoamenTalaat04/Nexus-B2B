@@ -11,7 +11,7 @@ The reference "B2B Growth Engine" glues together a dozen SaaS tools and needs a 
 | 02 AI core ("brain") | Claude | Our orchestrator: arq jobs + state machine + LLM nodes | `adapters/llm` via `agents/llm.py` |
 | State / data backbone | Supabase | Our PostgreSQL schema | — |
 | Analytics | Metabase | Reports module in the app | — |
-| 03 Activation | Smartlead, HeyReach, WATI/360Dialog | `ChannelAdapter` → WhatsApp Cloud API (email later) | `adapters/channels` |
+| 03 Activation | Smartlead, HeyReach, WATI/360Dialog | `ChannelAdapter` → WhatsApp only (Cloud API or a QR-linked device via WAHA) | `adapters/channels` |
 | 04 CRM | HubSpot | Built-in CRM (table, kanban, lead detail, actions) | — |
 | Feedback loop | HubSpot → Supabase → Claude | Outcomes → learned insights → scoring prompt | — |
 
@@ -60,7 +60,7 @@ The reference "B2B Growth Engine" glues together a dozen SaaS tools and needs a 
                                ▼
      [Reply Agent (SMART, tools)] → answer / escalate / schedule follow-up / stop
                                ▼
-               CRM + notifications (in-app + Telegram) + reports
+               CRM + notifications (in-app) + reports
                                ▼
         owner marks won/lost → [Feedback job] → learned insights → scorer
 ```
@@ -85,7 +85,7 @@ The full allowed-transition table is in CONTRACTS.md §4.
 
 | Process | What it runs |
 |---|---|
-| `api` (FastAPI) | REST API, auth, webhooks (WhatsApp, Telegram) |
+| `api` (FastAPI) | REST API, auth, webhooks (WhatsApp) |
 | `worker` (arq) | All agent jobs + cron (`daily_cycle`, `outreach_tick`) |
 | `web` (Next.js) | Owner UI |
 | `db` (Postgres), `redis` | State and job queue |
@@ -109,4 +109,4 @@ Every job opens an `agent_run` and writes `agent_steps` (LLM call, tool call, ex
 | Legal (Egypt PDPL 151/2020) | Record source of every contact, honor opt-out, store only business contact data |
 
 ## 8. Future (not in this month)
-Email and Telegram outreach channels, Meta Embedded Signup, Facebook/Instagram page discovery, intent pixel, voice agent, billing/plans, Arabic UI.
+Meta Embedded Signup, Facebook/Instagram page discovery, intent pixel, billing/plans, Arabic UI. (Decision 2026-12-03: WhatsApp is the only messaging channel; Telegram, email, social DMs and voice calls are out of scope.)

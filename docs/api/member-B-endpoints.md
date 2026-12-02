@@ -26,7 +26,6 @@ All routes are under `/api/v1`, need the `access_token` cookie (except the Meta 
   "sequence_steps": [{"day_offset": 0, "purpose": "first_touch", "template": "intro"}, {"day_offset": 3, "purpose": "followup", "template": "followup"}],
   "demo_mode": true, "demo_whitelist": ["+201000009001"],
   "onboarding_completed": false,
-  "telegram_connected": false,
   "warnings": ["demo_whitelist_empty"]
 }
 ```

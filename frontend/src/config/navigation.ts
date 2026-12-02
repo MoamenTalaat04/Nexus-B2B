@@ -58,8 +58,8 @@ export const navItems: NavItem[] = [
         iconColor: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400",
       },
       {
-        label: "WhatsApp & Telegram",
-        description: "Engage leads on WhatsApp and escalate hot replies on Telegram.",
+        label: "WhatsApp outreach",
+        description: "Engage leads on WhatsApp; hot replies are flagged in your dashboard.",
         href: "#integrations",
         icon: "message",
         iconColor: "bg-green-500/15 text-green-600 dark:text-green-400",
@@ -127,7 +127,7 @@ export const navItems: NavItem[] = [
       },
       {
         label: "Integrations",
-        description: "Connect WhatsApp, Telegram, CRM, and data sources.",
+        description: "Connect WhatsApp, the CRM, and lead data sources.",
         href: "#integrations",
         icon: "zap",
         iconColor: "bg-amber-500/15 text-amber-600 dark:text-amber-400",

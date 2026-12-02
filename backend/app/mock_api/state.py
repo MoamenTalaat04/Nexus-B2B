@@ -63,8 +63,6 @@ class MockBusinessSettings:
     )
     demo_mode: bool = True
     demo_whitelist: list[str] = field(default_factory=list)
-    telegram_chat_id: str | None = None
-    telegram_link_code: str | None = None
     onboarding_completed: bool = False
     updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
@@ -288,7 +286,6 @@ class MockNotification:
     body: str
     lead_id: uuid.UUID | None = None
     read_at: datetime | None = None
-    telegram_sent_at: datetime | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 

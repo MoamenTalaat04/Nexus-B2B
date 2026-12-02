@@ -1,7 +1,7 @@
 import { requireAuthenticatedUser } from "@/lib/mock-api/auth";
 import { MockApiError } from "@/lib/mock-api/types";
 
-export type ChannelBundle = "omnichannel" | "whatsapp" | "telegram" | "instagram" | "email";
+export type ChannelBundle = "whatsapp"; // WhatsApp is the only messaging channel
 export type BillingCycle = "monthly" | "yearly";
 export type GatewayId = "stripe" | "paypal" | "paymob" | "fawry" | "instapay" | "paddle";
 
@@ -142,7 +142,7 @@ function createInitialBillingDb(): MockBillingDatabase {
       tenant_001: {
         tenantId: "tenant_001",
         activePlanId: "growth",
-        channel: "omnichannel",
+        channel: "whatsapp",
         cycle: "monthly",
         paymentMethods: [],
         billingAddress: null,
