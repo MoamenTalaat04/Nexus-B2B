@@ -46,6 +46,7 @@ Before opening a PR, run the main checks locally: `cd backend && uv run poe chec
 | Security | gitleaks finds no secrets anywhere in the git history; `pip-audit` finds no known vulnerabilities in Python deps; on PRs, dependency review blocks any **new** dependency with a high-severity advisory |
 | Architecture | `.github/scripts/arch_guard.py` enforces the CLAUDE.md rules: no LLM SDK imports outside `app/adapters/llm`, no direct `lead.status =`, and no **new** concrete-adapter imports in business code (the existing ones are listed in `R4_KNOWN`) |
 | Smoke test | the whole app boots: API `/api/v1/health` reports db and redis `ok`, the worker stays up, and the frontend serves `/` and proxies `/api/v1/health` |
+| Docker | the three production images build; the full `docker-compose.prod.yml` stack starts healthy; data is on the host disk and survives recreating the containers ([DOCKER.md](DOCKER.md)) |
 
 When a gate fails, the job log shows which step failed and why. Fix it on your branch and push; the checks re-run on
 their own.
@@ -62,9 +63,12 @@ The server pulls; GitHub never connects to it, so no secrets or open ports are n
 `deploy/deploy.sh`:
 
 1. refuses to run if the server checkout has edited tracked files, and takes a lock so only one deploy runs at a time;
-2. checks out the commit on `main`, runs `uv sync --locked`, `alembic upgrade head`, `npm ci` and `npm run build`;
-3. restarts `nexus-api`, `nexus-worker` and `nexus-frontend`, then health-checks `:8000/health` and `:3001`;
-4. **if anything fails it rolls the code back** to the previous commit, rebuilds and restarts. That commit is not
+2. checks out the commit on `main` and builds the Docker images (`nexus-backend`, `nexus-frontend`, `nexus-db`) tagged
+   with the commit;
+3. starts `db` and `redis`, runs `alembic upgrade head`, starts `api`, `worker` and `web`, then health-checks
+   `:8000/health` and `:3001` (see [DOCKER.md](DOCKER.md); data stays in `/var/lib/nexus` on the host);
+4. **if anything fails it rolls back**: it starts the previous release's images again (kept on the server, so no
+   rebuild) and checks out the previous commit. That commit is not
    retried; push a fix instead. Database migrations are not rolled back, so keep migrations backward compatible.
 
 | Task | Command (on the server) |
@@ -87,7 +91,9 @@ Never edit files in the server checkout. Changes reach the server only through `
 cd /var/www/html/Nexus-B2B && deploy/server-setup.sh
 ```
 
-This installs and enables the systemd units (`deploy/systemd/`) and starts the auto-publish timer.
+This creates the host data folders (`/var/lib/nexus`), allows the stack's subnet to reach WAHA through the firewall,
+and starts the auto-publish timer. A server still on the old host-process setup is switched once with
+`deploy/migrate-to-docker.sh` ([DOCKER.md](DOCKER.md)).
 
 ### On GitHub (repo **Settings**)
 
