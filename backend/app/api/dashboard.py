@@ -46,19 +46,24 @@ async def get_dashboard(
     week_start = today_start - timedelta(days=7)
 
     total_leads = (
-        await session.scalar(select(func.count()).select_from(Lead).where(Lead.tenant_id == tid)) or 0
+        await session.scalar(
+            select(func.count()).select_from(Lead).where(Lead.tenant_id == tid, Lead.deleted_at.is_(None))
+        )
+        or 0
     )
     today_new = (
         await session.scalar(
             select(func.count())
             .select_from(Lead)
-            .where(Lead.tenant_id == tid, Lead.created_at >= today_start)
+            .where(Lead.tenant_id == tid, Lead.deleted_at.is_(None), Lead.created_at >= today_start)
         )
         or 0
     )
     week_new = (
         await session.scalar(
-            select(func.count()).select_from(Lead).where(Lead.tenant_id == tid, Lead.created_at >= week_start)
+            select(func.count())
+            .select_from(Lead)
+            .where(Lead.tenant_id == tid, Lead.deleted_at.is_(None), Lead.created_at >= week_start)
         )
         or 0
     )
@@ -66,7 +71,7 @@ async def get_dashboard(
         await session.scalar(
             select(func.count())
             .select_from(Lead)
-            .where(Lead.tenant_id == tid, Lead.status.in_(QUALIFIED_OR_LATER))
+            .where(Lead.tenant_id == tid, Lead.deleted_at.is_(None), Lead.status.in_(QUALIFIED_OR_LATER))
         )
         or 0
     )
@@ -74,7 +79,7 @@ async def get_dashboard(
         await session.scalar(
             select(func.count())
             .select_from(Lead)
-            .where(Lead.tenant_id == tid, Lead.status == LeadStatus.WON.value)
+            .where(Lead.tenant_id == tid, Lead.deleted_at.is_(None), Lead.status == LeadStatus.WON.value)
         )
         or 0
     )
@@ -82,13 +87,19 @@ async def get_dashboard(
         await session.scalar(
             select(func.count())
             .select_from(Lead)
-            .where(Lead.tenant_id == tid, Lead.status == LeadStatus.WANTS_MANAGEMENT.value)
+            .where(
+                Lead.tenant_id == tid,
+                Lead.deleted_at.is_(None),
+                Lead.status == LeadStatus.WANTS_MANAGEMENT.value,
+            )
         )
         or 0
     )
     hot_leads_count = (
         await session.scalar(
-            select(func.count()).select_from(Lead).where(Lead.tenant_id == tid, Lead.status.in_(HOT_STATUSES))
+            select(func.count())
+            .select_from(Lead)
+            .where(Lead.tenant_id == tid, Lead.deleted_at.is_(None), Lead.status.in_(HOT_STATUSES))
         )
         or 0
     )
@@ -148,7 +159,7 @@ async def get_dashboard(
         (
             await session.execute(
                 select(Lead)
-                .where(Lead.tenant_id == tid, Lead.status.in_(HOT_STATUSES))
+                .where(Lead.tenant_id == tid, Lead.deleted_at.is_(None), Lead.status.in_(HOT_STATUSES))
                 .order_by(Lead.last_inbound_at.desc().nullslast(), Lead.created_at.desc())
                 .limit(5)
             )

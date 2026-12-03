@@ -6,7 +6,14 @@ Rules:
 - Opt-out is final: a lead that opted out cannot be moved to another status or messaged from here.
 - An outcome (won/lost) moves the lead to WON/LOST, pauses the agent, and after the commit tells the feedback
   loop (insights.on_outcome_recorded). Recording an outcome again replaces the earlier one (one per lead).
-- A manual message is free text, so it is allowed only inside the 24h customer-service window.
+- A manual message inside the 24h customer-service window is free text sent through the Cloud API.
+  Outside the window WhatsApp allows only templates, so it becomes an ASSISTED message: the owner sends it
+  from their own WhatsApp through its wa.me link (demo-routed), then marks it sent
+  (POST /outreach/messages/{id}/mark-sent).
+- Leads added by hand (create_lead) use the same dedupe key as sourcing, so a business is never stored twice.
+- Deleting a lead (delete_lead) only hides it: deleted_at is set, the agent is paused and its waiting
+  drafts are rejected, but the row, history, opt-out and dedupe key stay, so sourcing never re-adds it.
+  A hidden lead is 404 everywhere in this module.
 """
 
 import io
@@ -20,25 +27,29 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.adapters.base import PlaceResult
 from app.config import settings as app_settings
 from app.core import lead_state
 from app.core.errors import AppError, NotFoundError
 from app.core.phones import is_eg_mobile, normalize_eg_phone
+from app.core.tenancy import get_settings_for
 from app.models.enums import (
     ContactType,
     LeadStatus,
     MessageAuthor,
     MessageDirection,
     MessageKind,
+    MessageStatus,
     OutreachPurpose,
 )
 from app.models.leads import Contact, Lead, LeadNote, LeadOutcome, LeadStatusHistory
 from app.models.messaging import Conversation, Message
-from app.services import insights, messaging
+from app.schemas.leads import LeadCreateIn
+from app.services import insights, leads_ingest, messaging
 
 # ------------------------------------------------------------------------------------------------ schemas
 
@@ -66,6 +77,7 @@ class MessageOut(BaseModel):
     error: str | None
     sent_at: datetime | None
     created_at: datetime
+    wa_link: str | None = None  # assisted messages waiting to be sent: opens the owner's own WhatsApp
 
 
 class HistoryOut(BaseModel):
@@ -161,7 +173,7 @@ class LeadFilters(BaseModel):
 async def get_lead(
     session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid.UUID, *, lock: bool = False
 ) -> Lead:
-    stmt = select(Lead).where(Lead.id == lead_id, Lead.tenant_id == tenant_id)
+    stmt = select(Lead).where(Lead.id == lead_id, Lead.tenant_id == tenant_id, Lead.deleted_at.is_(None))
     if lock:
         stmt = stmt.with_for_update()
     lead = (await session.execute(stmt)).scalar_one_or_none()
@@ -205,8 +217,20 @@ async def lead_detail(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid
         )
     ).scalars()
     messages = (
-        await session.execute(select(Message).where(*where(Message)).order_by(Message.created_at, Message.id))
-    ).scalars()
+        (
+            await session.execute(
+                select(Message).where(*where(Message)).order_by(Message.created_at, Message.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    links: dict[uuid.UUID, str | None] = {}
+    waiting = [m for m in messages if m.status == MessageStatus.AWAITING_MANUAL_SEND.value]
+    if waiting:
+        tenant_settings = await get_settings_for(session, tenant_id)
+        for m in waiting:
+            links[m.id], _ = await messaging.wa_link_for(session, tenant_settings, lead, m.body)
     history = (
         await session.execute(
             select(LeadStatusHistory)
@@ -281,6 +305,7 @@ async def lead_detail(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid
                 error=m.error,
                 sent_at=m.sent_at,
                 created_at=m.created_at,
+                wa_link=links.get(m.id),
             )
             for m in messages
         ],
@@ -379,6 +404,120 @@ async def record_outcome(
     )
 
 
+# Drafts still waiting on the owner; a deleted lead's drafts are rejected so they leave the approval queues.
+_WAITING_DRAFTS = (MessageStatus.PENDING_APPROVAL.value, MessageStatus.AWAITING_MANUAL_SEND.value)
+
+
+def _manual_mobile(raw: str) -> str:
+    """The lead's mobile in E.164. Outreach is WhatsApp-only, so a landline is refused."""
+    normalized = normalize_eg_phone(raw)
+    if normalized is None:
+        raise AppError("invalid_phone", "This is not a valid Egyptian phone number.", status_code=422)
+    if not is_eg_mobile(normalized):
+        raise AppError("not_a_mobile", "This number is a landline, not a mobile number.", status_code=422)
+    return normalized
+
+
+async def _duplicate_of(
+    session: AsyncSession, tenant_id: uuid.UUID, key: str, mobile: str | None
+) -> Lead | None:
+    """The tenant's lead (hidden ones included) with the same dedupe key or the same mobile, if any."""
+    same = [Lead.dedupe_key == key]
+    if mobile:
+        same.append(Lead.raw["phone_e164"].astext == mobile)
+        same.append(
+            Lead.id.in_(
+                select(Contact.lead_id).where(
+                    Contact.tenant_id == tenant_id,
+                    Contact.type == ContactType.MOBILE.value,
+                    Contact.value == mobile,
+                )
+            )
+        )
+    stmt = select(Lead).where(Lead.tenant_id == tenant_id, or_(*same)).limit(1)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+def _duplicate_error(existing: Lead) -> AppError:
+    if existing.deleted_at is not None:
+        return AppError("duplicate_lead", "This business was added before and then deleted.", status_code=409)
+    return AppError("duplicate_lead", f"This business is already a lead: {existing.name}.", status_code=409)
+
+
+async def create_lead(session: AsyncSession, tenant_id: uuid.UUID, data: LeadCreateIn) -> Lead:
+    mobile = _manual_mobile(data.phone)
+    place = PlaceResult(
+        source="manual",
+        source_ref="",
+        name=data.name,
+        category=data.category,
+        address=data.address,
+        city=data.city,
+        governorate=data.governorate,
+        phone_international=mobile,
+        website=data.website,
+    )
+    key = leads_ingest.dedupe_key(place)
+    existing = await _duplicate_of(session, tenant_id, key, mobile)
+    if existing is not None:
+        raise _duplicate_error(existing)
+
+    raw = place.model_dump(mode="json")
+    raw["phone_e164"] = mobile
+    lead = Lead(
+        tenant_id=tenant_id,
+        source="manual",
+        name=data.name[:300],
+        category=data.category,
+        address=data.address,
+        city=data.city,
+        governorate=leads_ingest.canonical_governorate(place),
+        website=data.website,
+        domain=leads_ingest.registrable_domain(data.website),
+        raw=raw,
+        status=LeadStatus.NEW.value,
+        dedupe_key=key,
+    )
+    try:
+        async with session.begin_nested():  # a concurrent insert of the same business (unique dedupe key)
+            session.add(lead)
+            await session.flush()
+            session.add(
+                Contact(
+                    tenant_id=tenant_id,
+                    lead_id=lead.id,
+                    type=ContactType.MOBILE.value,
+                    value=mobile,
+                    source="manual",
+                    is_primary=True,
+                    confidence=1.0,
+                )
+            )
+            await session.flush()
+    except IntegrityError as exc:
+        raise AppError("duplicate_lead", "This business is already a lead.", status_code=409) from exc
+    await session.commit()
+    await session.refresh(lead)
+    return lead
+
+
+async def delete_lead(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid.UUID) -> None:
+    lead = await get_lead(session, tenant_id, lead_id, lock=True)  # 404 when missing or already hidden
+    lead.deleted_at = datetime.now(UTC)
+    lead.agent_paused = True  # messaging blocks every send to a paused lead; the outreach tick skips it
+    lead.next_action_at = None
+    await session.execute(
+        update(Message)
+        .where(
+            Message.tenant_id == tenant_id,
+            Message.lead_id == lead_id,
+            Message.status.in_(_WAITING_DRAFTS),
+        )
+        .values(status=MessageStatus.REJECTED.value, error="lead deleted")
+    )
+    await session.commit()
+
+
 async def add_contact(
     session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid.UUID, user_id: uuid.UUID, data: ContactIn
 ) -> ContactOut:
@@ -443,20 +582,30 @@ async def send_manual_message(
             Conversation.tenant_id == tenant_id, Conversation.lead_id == lead_id
         )
     )
+    body = data.body.strip()
+    link: str | None = None
+    kind = MessageKind.TEXT
     if window is None or window <= now:
-        raise AppError(
-            "window_closed",
-            "WhatsApp only allows free text within 24 hours of the lead's last message. "
-            "Use a template instead.",
-            status_code=409,
-        )
+        # WhatsApp allows free text through the Cloud API only within 24h of the lead's last message, so the
+        # owner sends this one from their own WhatsApp (assisted).
+        tenant_settings = await get_settings_for(session, tenant_id)
+        link, link_error = await messaging.wa_link_for(session, tenant_settings, lead, body)
+        if link is None:
+            raise AppError(
+                link_error or "no_mobile",
+                "Add a test phone to the demo whitelist in Settings first."
+                if link_error == "demo_whitelist_empty"
+                else "This lead has no primary mobile number to message.",
+                status_code=409,
+            )
+        kind = MessageKind.ASSISTED
     message = await messaging.create_outbound(
         session,
         tenant_id=tenant_id,
         lead_id=lead_id,
         purpose=OutreachPurpose.REPLY,
-        kind=MessageKind.TEXT,
-        body=data.body.strip(),
+        kind=kind,
+        body=body,
         author=MessageAuthor.HUMAN,
         needs_approval=False,
     )
@@ -475,6 +624,7 @@ async def send_manual_message(
         error=message.error,
         sent_at=message.sent_at,
         created_at=message.created_at,
+        wa_link=link,
     )
 
 
@@ -556,7 +706,7 @@ async def export_rows(session: AsyncSession, tenant_id: uuid.UUID, filters: Lead
         outcome,
         value,
         notes,
-    ).where(Lead.tenant_id == tenant_id)
+    ).where(Lead.tenant_id == tenant_id, Lead.deleted_at.is_(None))
     if filters.status is not None:
         stmt = stmt.where(Lead.status == filters.status.value)
     if filters.min_score is not None:

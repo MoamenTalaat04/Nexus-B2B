@@ -101,7 +101,7 @@ def enqueued(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]
         return "job-id"
 
     monkeypatch.setattr(sourcing_job, "enqueue", fake_enqueue)
-    monkeypatch.setattr("app.api.runs_trigger.enqueue", fake_enqueue)
+    monkeypatch.setattr("app.workers.queue.enqueue", fake_enqueue)
     monkeypatch.setattr(daily_job, "enqueue", fake_enqueue)
     return calls
 

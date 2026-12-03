@@ -32,7 +32,7 @@ async def get_dashboard(current_user: CurrentUser = Depends(get_mock_current_use
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     week_start = today_start - timedelta(days=7)
 
-    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid]
+    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid and lead.deleted_at is None]
     messages = [m for m in store.messages.values() if m.tenant_id == tid]
     runs = sorted(
         (r for r in store.runs.values() if r.tenant_id == tid), key=lambda r: r.created_at, reverse=True

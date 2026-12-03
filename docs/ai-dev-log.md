@@ -247,3 +247,56 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   telegram row is now rejected); `poe check` 717 passed; frontend lint/typecheck clean; new `tests/test_whatsapp_only.py`.
 - Contract change announced to the team: `docs/CONTRACTS.md` (ChannelType, business_settings, notifications, Notifier,
   routes, env vars) in its own `contract:` commit.
+
+### Add and delete leads by hand — Moamen Talaat (with Claude Code) — 2026-12-03
+- Request (owner): add a new lead by hand, and delete any lead, whether the agent found it or it was added by hand.
+- Contract change (approved by the owner, in its own `contract:` commit): `leads.deleted_at`, POST `/leads`,
+  DELETE `/leads/{id}`.
+- Decision (owner): delete is a **soft delete**. A hard delete would cascade the lead's messages and history, free its
+  dedupe key (the next sourcing run would add the business again) and lose an opt-out, breaking "opt-out is sacred".
+- Backend: migration 0013; `crm.create_lead` / `crm.delete_lead`; `deleted_at IS NULL` added to the leads list and
+  stats, CRM detail and export, dashboard KPIs, outreach approval queue and simulate-inbound lookup, the outreach
+  tick, and the scoring and enrichment jobs. Mock API mirrors both routes.
+- Frontend: "Add Lead" button + modal on the Leads page; "Delete Lead" button + confirmation on the lead page.
+- Tests: `tests/test_leads_crud.py` (create, validation, duplicates, delete hides everywhere and keeps the row,
+  tenant isolation) and a mock API test.
+- Not done: undelete; deleting from the list itself (it's on the lead page); an inbound WhatsApp message from a
+  deleted lead is still stored (the agent stays paused, so it never replies).
+
+### Send any message by hand from the lead page — Moamen Talaat (with Claude Code) — 2026-12-03
+- Request (owner): the Conversation box was locked ("24h Window Closed"); the owner wants to send any message by hand.
+- Why it was locked: the WhatsApp Cloud API allows free text only within 24h of the lead's last message; outside that,
+  only approved templates.
+- Decision (owner): outside the window, the message becomes an **assisted** message the owner sends from their own
+  WhatsApp through a `wa.me` link. Contract change approved: POST `/leads/{id}/messages` and the `wa_link` field.
+- Backend: `crm.send_manual_message` creates the assisted message (or the Cloud API text inside the window);
+  `messaging.wa_link_for` (moved from `api/outreach.py`, demo-routed) builds the link; lead detail returns `wa_link` on
+  waiting messages. Mock API mirrors it.
+- Frontend: the box stays usable; the button reads "Open in my WhatsApp" when the window is closed and opens the
+  link. Waiting messages show "Open in WhatsApp" and "I sent it", the same as Outreach → Assisted.
+- Tests: `tests/test_crm.py` (assisted message, demo routing, empty whitelist, no mobile, mark-sent, opt-out, tenant
+  isolation) and the mock API test. `poe check` 730 passed. Checked live with a test message to the demo phone.
+- Not done: discarding a waiting message from the lead page (use Skip in Outreach → Assisted, which also pauses the
+  agent). Noted in passing: `tests/test_outreach.py::test_sequence_over_simulated_days` is flaky (two messages
+  can share the same `created_at`).
+
+### Automatic ICP + lead search after setup, WhatsApp step — Moamen Talaat (with Claude Code) — 2026-12-03
+- Request (owner): after the setup wizard, build the ICP and find leads automatically (buttons stay for re-runs after
+  settings changes); ask to link WhatsApp by QR during setup (now or later); rename Channels to "Link your WhatsApp"
+  with "Change number" when a number is linked.
+- Backend: new `services/setup_kickoff.py` (queue_icp_build, queue_sourcing, kickoff_after_onboarding); PUT
+  `/settings` starts it when onboarding completes; `job_build_icp(then_source=True)` queues the first sourcing run
+  (trigger `chained`); `/icp/generate` and `/runs/sourcing` now use the same service; DELETE `/channels/whatsapp`
+  logs the QR session out. Mock API mirrors the automatic start. CONTRACTS updated (settings, channels, job args).
+- Frontend: shared `WhatsAppQrLink` component; wizard step 6 "WhatsApp" (Link now / Do it later, shows the linked
+  number with Change number); Settings tab and panel renamed "Link your WhatsApp", "Link WhatsApp" / "Change number"
+  with a confirmation; the completion screen says the ICP and lead search have started.
+- Tests: `test_settings_api.py` (kickoff once, save survives a down queue), `test_icp.py` (job queues sourcing, skips
+  when a search is running), mock API test; enqueue stubs now patch `app.workers.queue.enqueue`. `poe check` 734
+  passed. Checked live with a new test workspace: ICP and sourcing ran by themselves one second apart.
+- Not done: changing settings does not re-run ICP/sourcing on its own (by design, to avoid LLM cost). The QR flow
+  could not be scanned locally because the WAHA gateway is not running here; the "not available" path was checked.
+- Follow-up: the local demo found 0 leads because the only active live source here is OpenStreetMap (a geocoder,
+  not a business search). The automatic first run now uses the mock search when `USE_MOCK_ADAPTERS=true` and live
+  sources otherwise. Demo with a fresh workspace: Complete Setup → ICP built at 12:19:15, sourcing created 30 leads
+  at 12:19:16, scoring ran, no buttons pressed. `poe check` 735 passed.

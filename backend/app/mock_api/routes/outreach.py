@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import urllib.parse
 import uuid
 from datetime import UTC, datetime
 
@@ -21,7 +20,7 @@ from app.api.outreach import (
 )
 from app.core.errors import AppError, NotFoundError
 from app.core.security import CurrentUser
-from app.mock_api.helpers import get_mock_current_user, get_tenant_settings
+from app.mock_api.helpers import get_mock_current_user, get_tenant_settings, mock_wa_link
 from app.mock_api.state import (
     MockLead,
     MockLeadStatusHistory,
@@ -30,7 +29,7 @@ from app.mock_api.state import (
     MockStore,
     get_store,
 )
-from app.models.enums import ContactType, LeadStatus, MessageStatus, OutreachPurpose
+from app.models.enums import LeadStatus, MessageStatus, OutreachPurpose
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
 
@@ -226,24 +225,7 @@ async def get_assisted(current_user: CurrentUser = Depends(get_mock_current_user
         if not lead:
             continue
         base = _to_outreach_item(store, m, lead)
-        if s.demo_mode:
-            target = s.demo_whitelist[0] if s.demo_whitelist else None
-            err = "demo_whitelist_empty" if not target else None
-        else:
-            target = next(
-                (
-                    c.value
-                    for c in store.contacts.values()
-                    if c.lead_id == lead.id and c.type == ContactType.MOBILE.value and c.is_primary
-                ),
-                None,
-            )
-            err = "no_mobile" if not target else None
-
-        wa_link = None
-        if target:
-            digits = target.lstrip("+")
-            wa_link = f"https://wa.me/{digits}?text={urllib.parse.quote(m.body)}"
+        wa_link, err = mock_wa_link(store, s, lead.id, m.body)
 
         items.append(AssistedItem(**base.model_dump(), wa_link=wa_link, wa_link_error=err))
 

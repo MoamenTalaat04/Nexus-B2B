@@ -25,3 +25,43 @@ show it as a tooltip). AI cost is an estimate at the paid list price (`cost_is_e
 won/lost outcomes (pauses the agent, then `insights.on_outcome_recorded` after the commit), manual contacts
 (phones normalized to E.164; a mobile unblocks a `no_contact` lead), manual WhatsApp text (409 `window_closed`
 outside the 24h window) and the Excel export. Opted-out leads cannot be moved or messaged from here.
+
+### Automatic start after setup (`setup_kickoff.py`)
+
+- When PUT `/settings` moves `onboarding_completed` from false to true, `kickoff_after_onboarding` queues the first
+  ICP build (`job_build_icp`, `then_source=True`, trigger `chained`). When the ICP succeeds, the job queues the first
+  sourcing run (trigger `chained`) with the tenant's `daily_new_leads_target`. The owner presses no more buttons.
+- The first run uses the same live sources as "Run Live Search", except in development with
+  `USE_MOCK_ADAPTERS=true`, where it uses the registry's mock search (`first_run_mode()`), so a local setup shows
+  leads without touching real businesses.
+- A queue failure never fails the settings save; the "Generate ICP" and "Run Live Search" buttons still work and are
+  the way to re-run after changing the settings (changing settings does not re-run anything by itself).
+- `queue_icp_build` / `queue_sourcing` are also what POST `/icp/generate` and POST `/runs/sourcing` use, so the
+  checks (onboarding done, active ICP, one sourcing run at a time) live in one place.
+- DELETE `/channels/whatsapp` also logs a QR-linked number out of the WAHA gateway, so "Change number" can scan a
+  new phone.
+
+### Manual WhatsApp messages from the lead page
+
+- `crm.send_manual_message` (POST `/leads/{id}/messages`). Inside the 24h customer-service window (the lead wrote
+  in the last 24h) the text goes out through the Cloud API as before (kind `text`, queued).
+- Outside the window WhatsApp only allows approved templates, so the message is stored as **assisted** (kind
+  `assisted`, status `awaiting_manual_send`, purpose `reply`) and the response carries a `wa_link`. The owner sends it
+  from their own WhatsApp, then clicks "I sent it" (POST `/outreach/messages/{id}/mark-sent`). The message also shows
+  in Outreach → Assisted.
+- The link comes from `messaging.wa_link_for`: in demo mode it opens the lead's whitelisted test phone, never the real
+  number. 409 `demo_whitelist_empty` / `no_mobile` when no link can be built; nothing is stored then. Opted-out leads
+  are refused (409 `opted_out`).
+- GET `/leads/{id}` returns `wa_link` on messages still waiting to be sent.
+
+### Adding and deleting leads by hand
+
+- `crm.create_lead` (POST `/leads`): a lead with source `manual` and status `new`. The phone is required and must
+  be an Egyptian mobile (outreach is WhatsApp-only; a landline is 422 `not_a_mobile`); it becomes the primary mobile
+  contact and the dedupe key (`mobile:+20…`), so a mobile already on another lead is 409 `duplicate_lead`. A manual lead is not
+  scored automatically (scoring runs per sourcing run); move it along the pipeline from the lead page.
+- `crm.delete_lead` (DELETE `/leads/{id}`): a **soft delete**. `leads.deleted_at` is set, the agent is paused,
+  `next_action_at` is cleared and drafts still waiting on the owner (`pending_approval`, `awaiting_manual_send`) are
+  rejected. The row, history, opt-out and dedupe key stay, so sourcing never re-adds the business and an opted-out
+  lead can never be messaged again. Every list, count, detail, export, dashboard figure and agent job filters
+  `deleted_at IS NULL`; a deleted lead is 404 everywhere. There is no undelete yet.

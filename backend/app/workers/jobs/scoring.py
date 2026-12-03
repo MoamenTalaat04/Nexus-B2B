@@ -61,6 +61,7 @@ async def run_score_leads(session: AsyncSession, tenant_id: uuid.UUID, run_id: u
                     .where(
                         Lead.tenant_id == tenant_id,
                         Lead.sourcing_run_id == run_id,
+                        Lead.deleted_at.is_(None),
                         Lead.status == LeadStatus.NEW.value,
                     )
                     .order_by(Lead.created_at.asc(), Lead.id.asc())

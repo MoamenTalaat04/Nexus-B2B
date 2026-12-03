@@ -223,7 +223,11 @@ async def test_job_entrypoint_reports_success_and_failure(
         yield session
 
     monkeypatch.setattr(icp_job, "SessionLocal", test_session)
-    assert await icp_job.job_build_icp({}, str(tenant.id)) == {"status": "succeeded", "version": 1}
+    assert await icp_job.job_build_icp({}, str(tenant.id)) == {
+        "status": "succeeded",
+        "version": 1,
+        "sourcing_run_id": None,
+    }
 
     async def refuse(run: Any, **kwargs: Any) -> Any:
         raise LLMRefused("filtered")
@@ -231,6 +235,49 @@ async def test_job_entrypoint_reports_success_and_failure(
     monkeypatch.setattr(icp_builder, "llm_structured", refuse)
     result = await icp_job.job_build_icp({}, str(tenant.id))
     assert result["status"] == "failed" and "refused" in result["error"]
+
+
+@pytest.mark.usefixtures("knowledge")
+async def test_job_after_onboarding_queues_the_first_sourcing_run(
+    session: AsyncSession, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @asynccontextmanager
+    async def test_session() -> AsyncIterator[AsyncSession]:
+        yield session
+
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def fake_enqueue(job_name: str, **kwargs: Any) -> str:
+        calls.append((job_name, kwargs))
+        return "job"
+
+    monkeypatch.setattr(icp_job, "SessionLocal", test_session)
+    monkeypatch.setattr("app.workers.queue.enqueue", fake_enqueue)
+    result = await icp_job.job_build_icp({}, str(tenant.id), then_source=True)
+    assert result["status"] == "succeeded" and result["sourcing_run_id"]
+    settings_row = await session.scalar(
+        select(BusinessSettings).where(BusinessSettings.tenant_id == tenant.id)
+    )
+    assert settings_row is not None
+    # Tests run with USE_MOCK_ADAPTERS=true, so the first run uses the registry's mock search ("auto").
+    assert calls == [
+        (
+            "job_run_sourcing",
+            {
+                "tenant_id": str(tenant.id),
+                "max_results": settings_row.daily_new_leads_target,
+                "run_id": result["sourcing_run_id"],
+                "mode": "auto",
+            },
+        )
+    ]
+    run = await session.get(AgentRun, uuid.UUID(result["sourcing_run_id"]))
+    assert run is not None and (run.kind, run.trigger, run.status) == ("sourcing", "chained", "queued")
+
+    # A search already running: the ICP still succeeds and nothing else is queued.
+    again = await icp_job.job_build_icp({}, str(tenant.id), then_source=True)
+    assert again["status"] == "succeeded" and again["sourcing_run_id"] is None
+    assert len(calls) == 1
 
 
 # ---------------------------------------------------------------------------------------------- guardrails
@@ -289,7 +336,7 @@ def enqueued(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]
         calls.append((job_name, kwargs))
         return "job-1"
 
-    monkeypatch.setattr("app.api.icp.enqueue", fake_enqueue)
+    monkeypatch.setattr("app.workers.queue.enqueue", fake_enqueue)
     return calls
 
 
@@ -320,7 +367,7 @@ async def test_generate_with_the_queue_down_fails_the_run(
     async def broken_enqueue(job_name: str, **kwargs: Any) -> str:
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr("app.api.icp.enqueue", broken_enqueue)
+    monkeypatch.setattr("app.workers.queue.enqueue", broken_enqueue)
     resp = await client.post("/api/v1/icp/generate", headers=auth(tenant.id))
     assert resp.status_code == 503
     assert resp.json()["error"]["code"] == "queue_unavailable"
@@ -402,3 +449,12 @@ async def test_icp_routes_need_a_session(client: AsyncClient) -> None:
         )
         assert resp.status_code == 401, path
         assert resp.json()["error"]["code"] == "unauthorized"
+
+
+def test_first_run_mode_follows_the_adapter_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.services import setup_kickoff
+
+    monkeypatch.setattr(app_settings, "USE_MOCK_ADAPTERS", True)
+    assert setup_kickoff.first_run_mode() == "auto"  # development: mock search, no real businesses
+    monkeypatch.setattr(app_settings, "USE_MOCK_ADAPTERS", False)
+    assert setup_kickoff.first_run_mode() == "live"  # production: same sources as "Run Live Search"
