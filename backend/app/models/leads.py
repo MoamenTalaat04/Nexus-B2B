@@ -29,7 +29,7 @@ from app.core.refcodes import new_ref_code
 from app.models.base import Base, TenantMixin, TimestampMixin, UUIDPkMixin
 from app.models.enums import ContactType, LeadStatus, enum_check
 
-CONTACT_SOURCES = ("google_places", "website", "manual", "lead_initiated")
+CONTACT_SOURCES = ("google_places", "website", "web_search", "manual", "lead_initiated")
 ACTORS = ("agent", "user", "system")
 OUTCOMES = ("won", "lost")
 
@@ -113,6 +113,9 @@ class Contact(UUIDPkMixin, TimestampMixin, TenantMixin, Base):
         Boolean, nullable=False, server_default=text("false"), default=False
     )
     confidence: Mapped[float] = mapped_column(Float, nullable=False, server_default="0.5", default=0.5)
+    # Mobiles only: None = unknown, False = WhatsApp said undeliverable (131026), True = a message was
+    # delivered.
+    on_whatsapp: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
 
 
 class LeadStatusHistory(UUIDPkMixin, TimestampMixin, TenantMixin, Base):

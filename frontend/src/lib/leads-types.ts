@@ -44,6 +44,8 @@ export interface LeadContactOut {
   source: string;
   is_primary: boolean;
   confidence?: number;
+  /** Mobiles only: false = WhatsApp could not deliver to it (call instead), true = delivered, null = unknown. */
+  on_whatsapp?: boolean | null;
 }
 
 export interface LeadNoteOut {

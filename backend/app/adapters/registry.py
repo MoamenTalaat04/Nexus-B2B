@@ -38,6 +38,11 @@ _ENRICHERS = {
         "WebsiteCrawlerEnricher",
         "P3-1",
     ),
+    "places_details": (
+        "app.adapters.enrichment.places_details",
+        "PlaceDetailsEnricher",
+        "find-phones",
+    ),
 }
 _MOCK_ENRICHER = ("app.adapters.enrichment.mock", "MockEnricher", "P0-1")
 
@@ -62,6 +67,16 @@ def get_search_source(name: str = "google_places") -> SearchSource:
         raise ValueError(f"Unknown search source {name!r}. Known: {', '.join(_SEARCH_SOURCES)}.")
     source = _load(*_SEARCH_SOURCES[name])()
     return source
+
+
+def get_phone_web_search(api_key: str, base_url: str = "", extra_config: str = "") -> Enricher | None:
+    """The web search phone enricher (find-phones) with the Super Admin's search key, or None without a key or
+    in mock mode (tests and development never call a real search API)."""
+    if settings.USE_MOCK_ADAPTERS or not api_key:
+        return None
+    cls = _load("app.adapters.enrichment.web_phone_search", "WebPhoneSearchEnricher", "find-phones")
+    enricher: Enricher = cls(api_key=api_key, base_url=base_url, extra_config=extra_config)
+    return enricher
 
 
 def get_enrichers() -> list[Enricher]:

@@ -111,7 +111,7 @@ def test_registry_returns_mocks_in_mock_mode() -> None:
 def test_registry_real_mode_names_missing_tasks() -> None:
     with patch.object(registry.settings, "USE_MOCK_ADAPTERS", False):
         names = sorted(type(item).__name__ for item in registry.get_enrichers())  # P3-1 landed
-        assert names == ["PlacesContactsEnricher", "WebsiteCrawlerEnricher"]
+        assert names == ["PlaceDetailsEnricher", "PlacesContactsEnricher", "WebsiteCrawlerEnricher"]
 
 
 def test_registry_real_search_missing_module_is_clear() -> None:

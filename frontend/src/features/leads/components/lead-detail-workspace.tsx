@@ -577,6 +577,19 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
               <CardDescription>Discovered and manually added phone numbers, emails, or social links.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {!lead.contacts.some((c) => c.type === "mobile" && c.on_whatsapp !== false) && (
+                <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-xs dark:border-amber-400/30">
+                  <p className="text-foreground">
+                    {lead.contacts.some((c) => c.type === "mobile")
+                      ? "WhatsApp can't reach this lead's mobile, so call them instead."
+                      : "No mobile number found yet, so WhatsApp messages can't be sent."}
+                  </p>
+                  <p className="text-muted-foreground">
+                    The agent searches Google, the business website and its Facebook and Instagram results on its own
+                    after every lead search and once a day, and adds any number it finds here.
+                  </p>
+                </div>
+              )}
               {lead.contacts.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No contacts yet.</p>
               ) : (
@@ -593,6 +606,20 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                         <span className="truncate font-mono text-foreground">{c.value}</span>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
+                        {c.on_whatsapp === false && (
+                          <Badge
+                            variant="outline"
+                            className="border-amber-500/60 text-[10px] text-amber-700 dark:text-amber-400"
+                            title="WhatsApp could not deliver to this number (not on WhatsApp, or it blocked you). Call instead."
+                          >
+                            Not on WhatsApp
+                          </Badge>
+                        )}
+                        {c.on_whatsapp === true && (
+                          <Badge variant="outline" className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                            On WhatsApp
+                          </Badge>
+                        )}
                         {c.is_primary && <Badge className="text-[10px]">Primary</Badge>}
                         <span className="text-[10px] text-muted-foreground">{c.source}</span>
                       </div>
