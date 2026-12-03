@@ -97,12 +97,52 @@ async def enrich_lead(
     *,
     db_lock: asyncio.Lock | None = None,
 ) -> list[Contact]:
-    """Run all configured enrichers and persist tenant-scoped contacts.
+    """Run all configured enrichers, persist tenant-scoped contacts, then move the qualified lead to ENRICHED
+    (a
+    primary mobile was found) or NO_CONTACT.
 
     The enrichers (network) may run for several leads at once, but one AsyncSession allows only one operation
     at a time: callers that enrich leads concurrently on the same session pass a shared `db_lock`, which
     guards every database read and write below.
     """
+    lock = db_lock or asyncio.Lock()
+    persisted = await collect_contacts(session, run, lead, db_lock=lock)
+    async with lock:
+        has_mobile = any(
+            contact.type == ContactType.MOBILE.value for contact in persisted if contact.is_primary
+        )
+        if has_mobile:
+            await lead_state.transition(
+                session,
+                lead,
+                LeadStatus.ENRICHED,
+                reason="mobile contact found",
+                actor="agent",
+            )
+        else:
+            await lead_state.transition(
+                session,
+                lead,
+                LeadStatus.NO_CONTACT,
+                reason="no mobile number found",
+                actor="agent",
+            )
+
+        await session.flush()
+    return persisted
+
+
+async def collect_contacts(
+    session: AsyncSession,
+    run: RunContext,
+    lead: Lead,
+    *,
+    db_lock: asyncio.Lock | None = None,
+    place_id: str | None = None,
+) -> list[Contact]:
+    """Run all configured enrichers and persist the merged contacts (no status change). `place_id` is passed
+    on
+    to the enrichers only when set (find-phones), so the places_details lookup runs only there."""
     lock = db_lock or asyncio.Lock()
     enrichers = registry.get_enrichers()
     async with lock:
@@ -132,10 +172,12 @@ async def enrich_lead(
         name = str(getattr(enricher, "name", enricher.__class__.__name__))
         started = __import__("time").perf_counter()
         try:
+            extra: dict[str, Any] = {"place_id": place_id} if place_id else {}
             candidates = await enricher.enrich(
                 lead_name=lead.name,
                 website=lead.website,
                 known=known,
+                **extra,
             )
             latency_ms = int((__import__("time").perf_counter() - started) * 1000)
             await run.step(
@@ -171,11 +213,17 @@ async def enrich_lead(
     linked_mobiles = _linked_mobile_values(merged)
     existing_by_key = {_candidate_key(_contact_candidate(row)): row for row in existing}
 
-    winners: dict[ContactType, tuple[tuple[bool, float], tuple[ContactType, str], ContactCandidate]] = {}
+    winners: dict[
+        ContactType, tuple[tuple[bool, bool, float], tuple[ContactType, str], ContactCandidate]
+    ] = {}
     for key, candidate in merged.items():
         contact_type, value = key
         whatsapp_preferred = contact_type == ContactType.MOBILE and value in linked_mobiles
-        rank = (whatsapp_preferred, candidate.confidence)
+        known_row = existing_by_key.get(key)
+        reachable = not (
+            known_row is not None and known_row.on_whatsapp is False
+        )  # never prefer a dead number
+        rank = (reachable, whatsapp_preferred, candidate.confidence)
         previous_winner = winners.get(contact_type)
         if previous_winner is None or rank > previous_winner[0]:
             winners[contact_type] = (rank, key, candidate)
@@ -206,28 +254,6 @@ async def enrich_lead(
                 )
                 session.add(row)
                 persisted.append(row)
-
-        await session.flush()
-
-        has_mobile = any(
-            contact.type == ContactType.MOBILE.value for contact in persisted if contact.is_primary
-        )
-        if has_mobile:
-            await lead_state.transition(
-                session,
-                lead,
-                LeadStatus.ENRICHED,
-                reason="mobile contact found",
-                actor="agent",
-            )
-        else:
-            await lead_state.transition(
-                session,
-                lead,
-                LeadStatus.NO_CONTACT,
-                reason="no mobile number found",
-                actor="agent",
-            )
 
         await session.flush()
     return persisted

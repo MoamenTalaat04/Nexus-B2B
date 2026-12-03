@@ -64,8 +64,16 @@ class Enricher(Protocol):
     name: str
 
     async def enrich(
-        self, *, lead_name: str, website: str | None, known: list[ContactCandidate]
+        self,
+        *,
+        lead_name: str,
+        website: str | None,
+        known: list[ContactCandidate],
+        place_id: str | None = None,
     ) -> list[ContactCandidate]: ...
+
+    # place_id: the lead's Google place id. Only the find-phones job passes it (P3-1 enrichment does not); the
+    # places_details enricher acts on it, every other enricher ignores it.
 
 
 class SendResult(BaseModel):

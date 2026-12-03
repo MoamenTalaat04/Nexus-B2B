@@ -48,6 +48,7 @@ class WebsiteCrawlerEnricher:
         lead_name: str,
         website: str | None,
         known: list[ContactCandidate],
+        place_id: str | None = None,
     ) -> list[ContactCandidate]:
         if not website:
             return []

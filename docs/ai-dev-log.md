@@ -300,3 +300,23 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   not a business search). The automatic first run now uses the mock search when `USE_MOCK_ADAPTERS=true` and live
   sources otherwise. Demo with a fresh workspace: Complete Setup → ICP built at 12:19:15, sourcing created 30 leads
   at 12:19:16, scoring ran, no buttons pressed. `poe check` 735 passed.
+
+### Find missing phones, numbers not on WhatsApp — Moamen Talaat (with Claude Code) — 2026-12-03
+- Request (owner): real leads came without a phone although their Google Maps / website / Facebook page shows one;
+  build a scraper for those, and decide what happens when a number has no WhatsApp.
+- Findings: the website crawler only ran for qualified leads; Google Maps, Facebook and Instagram forbid scraping,
+  so Maps numbers come from the official Places API and social pages stay manual (link + paste).
+- Backend: `PlaceDetailsEnricher` (`adapters/enrichment/places_details.py`); `Enricher.enrich(place_id=)`;
+  `enrichment.collect_contacts` split out of `enrich_lead`; `services/phone_finder.py` + `job_find_missing_phones`;
+  POST `/leads/find-phones`; sourcing chains the job for new leads (website crawl only). `contacts.on_whatsapp`
+  (migration 0014): 131026 marks a number false, a delivery marks it true, sending skips false numbers and fails
+  with `not_on_whatsapp` when none is left; demo-routed sends never touch it. CONTRACTS updated in its own PR.
+- Frontend: "Find missing phones" on Leads; on a lead page with no usable mobile, a notice with "Find phone number"
+  and the Facebook/Instagram hint; "Not on WhatsApp" / "On WhatsApp" badges on contacts.
+- Tests: `tests/test_find_phones.py` (Place Details mask/landline/404/no cost, service tenant isolation + status,
+  endpoint, 131026 marking, fallback to the next mobile, demo routing); updated adapters/crm/sourcing tests.
+  `poe check` 745 passed. Checked live: Find missing phones on 30 demo leads found 16 (mock enricher), per-lead
+  button and the badge shown.
+- Not done: checking a number on WhatsApp before the first send (WAHA has a check endpoint, not yet confirmed
+  against our WAHA version); Place Details costs money per lookup, so it only runs from the buttons.
+

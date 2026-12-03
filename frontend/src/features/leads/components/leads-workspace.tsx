@@ -30,6 +30,7 @@ import type {
   RunOut,
 } from "@/lib/leads-types";
 import { LeadStatusValues } from "@/lib/types";
+import { findMissingPhones, findPhonesMessage } from "../find-phones";
 import { AddLeadDialog } from "./add-lead-dialog";
 import { DELETE_LEAD_BUTTON_CLASS, DeleteLeadDialog } from "./delete-lead-dialog";
 
@@ -46,6 +47,7 @@ export function LeadsWorkspace() {
   const [sort, setSort] = useState<"created_at" | "score" | "name">("created_at");
 
   const [running, setRunning] = useState(false);
+  const [findingPhones, setFindingPhones] = useState(false);
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
   const [activeRunStatus, setActiveRunStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -156,6 +158,21 @@ export function LeadsWorkspace() {
     await loadData();
   }
 
+  async function handleFindPhones() {
+    setError(null);
+    setMessage(null);
+    setFindingPhones(true);
+    try {
+      const summary = await findMissingPhones();
+      setMessage(findPhonesMessage(summary));
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not look for phone numbers.");
+    } finally {
+      setFindingPhones(false);
+    }
+  }
+
   function handleExportExcel() {
     const params = buildParams();
     window.location.href = `/api/v1/leads/export.xlsx?${params.toString()}`;
@@ -175,6 +192,20 @@ export function LeadsWorkspace() {
           <Button type="button" variant="outline" onClick={() => setAddOpen(true)}>
             <Plus className="mr-1.5 size-4" />
             Add Lead
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={findingPhones}
+            onClick={() => void handleFindPhones()}
+            title="Look for mobile numbers for leads that have none (Google, then their website)"
+          >
+            {findingPhones ? (
+              <Loader2 className="mr-1.5 size-4 animate-spin" />
+            ) : (
+              <Phone className="mr-1.5 size-4" />
+            )}
+            {findingPhones ? "Finding phones..." : "Find missing phones"}
           </Button>
           <Button type="button" variant="outline" onClick={handleExportExcel}>
             <Download className="mr-1.5 size-4" />

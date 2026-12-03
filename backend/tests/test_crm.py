@@ -222,6 +222,7 @@ async def test_contacts_normalize_and_unblock_no_contact_leads(
         "source": "manual",
         "is_primary": True,
         "confidence": 1.0,
+        "on_whatsapp": None,
     }
     await session.refresh(lead)
     assert lead.status == "enriched" and lead.next_action_at is not None

@@ -88,6 +88,25 @@ class _SandboxLeadBatch(BaseModel):
     leads: list[_SandboxLeadItem] = Field(default_factory=list)
 
 
+async def _queue_find_phones(run: Any, tenant_id: uuid.UUID, lead_ids: list[uuid.UUID]) -> None:
+    """Fill in phones for the new leads that came without one (website crawl only: Text Search just returned
+    the
+    same phone fields a Place Details lookup would). Best effort: a queue failure never fails the sourcing
+    run."""
+    if not lead_ids:
+        return
+    try:
+        await enqueue(
+            "job_find_missing_phones",
+            tenant_id=str(tenant_id),
+            lead_ids=[str(i) for i in lead_ids],
+            use_places=False,
+        )
+    except Exception as exc:
+        logger.exception("could not enqueue job_find_missing_phones")
+        await run.step(StepType.ERROR, "sourcing.enqueue_find_phones_failed", output={"error": str(exc)})
+
+
 async def _generate_sandbox_places(
     run: Any,
     *,
@@ -188,6 +207,7 @@ async def run_sourcing(
                     await run.step(
                         StepType.ERROR, "sourcing.enqueue_scoring_failed", output={"error": str(exc)}
                     )
+                await _queue_find_phones(run, tenant_id, result.lead_ids)
             await run.step(StepType.DECISION, "sourcing.totals", output=result.summary())
             run.output_summary = result.summary()
             return result
@@ -253,6 +273,7 @@ async def run_sourcing(
             except Exception as exc:
                 logger.exception("could not enqueue job_score_leads")
                 await run.step(StepType.ERROR, "sourcing.enqueue_scoring_failed", output={"error": str(exc)})
+            await _queue_find_phones(run, tenant_id, result.lead_ids)
         await run.step(StepType.DECISION, "sourcing.totals", output=result.summary())
         run.output_summary = result.summary()
         return result

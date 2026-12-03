@@ -158,7 +158,11 @@ async def test_sourcing_end_to_end_with_the_query_generator(
     assert first.created == 9  # 3 places in each of Nasr City, Heliopolis and Giza; the rest are duplicates
     assert first.queries_failed == 0 and first.duplicates > 0
     assert await lead_count(session, tenant) == first.created
-    assert enqueued[-1] == ("job_score_leads", {"tenant_id": str(tenant.id), "run_id": str(first.run_id)})
+    assert enqueued[-2] == ("job_score_leads", {"tenant_id": str(tenant.id), "run_id": str(first.run_id)})
+    # then the new leads go to find-phones (website crawl only: Text Search already returned their phones)
+    job, kwargs = enqueued[-1]
+    assert job == "job_find_missing_phones" and kwargs["use_places"] is False
+    assert sorted(kwargs["lead_ids"]) == sorted(str(i) for i in first.lead_ids)
 
     run = await session.get(AgentRun, first.run_id)
     assert run is not None and run.status == AgentRunStatus.SUCCEEDED.value

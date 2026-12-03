@@ -44,6 +44,8 @@ export interface LeadContactOut {
   source: string;
   is_primary: boolean;
   confidence?: number;
+  /** Mobiles only: false = WhatsApp could not deliver to it (call instead), true = delivered, null = unknown. */
+  on_whatsapp?: boolean | null;
 }
 
 export interface LeadNoteOut {
@@ -131,6 +133,7 @@ export interface RunOut {
   total_input_tokens: number;
   total_output_tokens: number;
   total_cost_usd: number;
+  output_summary?: Record<string, unknown> | null;
 }
 
 export interface RunListOut {

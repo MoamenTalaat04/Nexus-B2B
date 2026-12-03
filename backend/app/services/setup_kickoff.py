@@ -2,6 +2,7 @@
 
 queue_icp_build(session, tenant_id, trigger=, then_source=)    ICP_BUILD run + job_build_icp
 queue_sourcing(session, tenant_id, trigger=, max_results=, mode=)    SOURCING run + job_run_sourcing
+queue_find_phones(session, tenant_id, trigger=, lead_ids=)    ENRICHMENT run + job_find_missing_phones
 kickoff_after_onboarding(session, tenant_id)    the first ICP, then the first leads (never raises)
 
 Both queue_* functions pre-create the run (status queued), commit, then enqueue the job. If the queue is not
@@ -112,6 +113,25 @@ async def queue_sourcing(
     if mode != "live":
         kwargs["mode"] = mode
     await _enqueue_or_fail(session, run_id, "job_run_sourcing", kwargs)
+    return run_id
+
+
+async def queue_find_phones(
+    session: AsyncSession, tenant_id: uuid.UUID, *, trigger: str, lead_ids: list[uuid.UUID] | None = None
+) -> uuid.UUID:
+    """Find missing phones for the tenant's leads (all of them without a mobile, or only `lead_ids`)."""
+    run_id = await create_queued_run(
+        session,
+        tenant_id,
+        AgentRunKind.ENRICHMENT,
+        trigger=trigger,
+        input={"find_phones": True, "lead_ids": [str(i) for i in lead_ids] if lead_ids is not None else None},
+    )
+    await session.commit()
+    kwargs: dict[str, object] = {"tenant_id": str(tenant_id), "run_id": str(run_id)}
+    if lead_ids is not None:
+        kwargs["lead_ids"] = [str(i) for i in lead_ids]
+    await _enqueue_or_fail(session, run_id, "job_find_missing_phones", kwargs)
     return run_id
 
 

@@ -15,7 +15,10 @@ so unrelated unavailable providers do not break application startup.
 ## Adapter interfaces
 
 - Search: `SearchSource.search(...)`
-- Enrichment: `Enricher.enrich(...)`
+- Enrichment: `Enricher.enrich(...)`. Enrichers: `places_contacts` (the phone Google already returned),
+  `website_crawler` (the business website and its contact pages, robots.txt respected) and `places_details`
+  (find-phones: the official Places API Place Details lookup, only when the caller passes `place_id` and no phone
+  is known; it uses `GOOGLE_PLACES_API_KEY`). Google Maps, Facebook and Instagram pages are never scraped.
 - Channels: `ChannelAdapter.send_template(...)`, `send_text(...)`, `check_connection(...)`, and
   `list_templates(...)`
 - Notifications: `Notifier.notify(...)`

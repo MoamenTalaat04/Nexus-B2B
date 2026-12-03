@@ -61,6 +61,7 @@ class ContactOut(BaseModel):
     source: str
     is_primary: bool
     confidence: float
+    on_whatsapp: bool | None = None
 
 
 class MessageOut(BaseModel):
@@ -287,6 +288,7 @@ async def lead_detail(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid
                 source=c.source,
                 is_primary=c.is_primary,
                 confidence=c.confidence,
+                on_whatsapp=c.on_whatsapp,
             )
             for c in contacts
         ],
@@ -563,6 +565,7 @@ async def add_contact(
         source=contact.source,
         is_primary=contact.is_primary,
         confidence=contact.confidence,
+        on_whatsapp=contact.on_whatsapp,
     )
 
 

@@ -41,6 +41,7 @@ import type {
 } from "@/lib/leads-types";
 import { ContactTypeValues, LeadStatusValues, type ContactType, type LeadStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { findMissingPhones } from "../find-phones";
 import { DELETE_LEAD_BUTTON_CLASS, DeleteLeadDialog } from "./delete-lead-dialog";
 
 export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
@@ -58,6 +59,7 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   const [contactType, setContactType] = useState<ContactType>("mobile");
   const [contactValue, setContactValue] = useState("");
   const [addingContact, setAddingContact] = useState(false);
+  const [findingPhone, setFindingPhone] = useState(false);
 
   // Add note
   const [noteBody, setNoteBody] = useState("");
@@ -97,6 +99,25 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
       setLoading(false);
     }
   }, [leadId]);
+
+  async function handleFindPhone() {
+    setError(null);
+    setMessage(null);
+    setFindingPhone(true);
+    try {
+      const summary = await findMissingPhones([leadId]);
+      setMessage(
+        summary.found > 0
+          ? "Found a mobile number for this lead."
+          : "No number found on Google or the website. If it is on Facebook or Instagram, add it below.",
+      );
+      await loadLead();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not look for a phone number.");
+    } finally {
+      setFindingPhone(false);
+    }
+  }
 
   useEffect(() => {
     void Promise.resolve().then(() => loadLead());
@@ -577,6 +598,33 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
               <CardDescription>Discovered and manually added phone numbers, emails, or social links.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {!lead.contacts.some((c) => c.type === "mobile" && c.on_whatsapp !== false) && (
+                <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-xs dark:border-amber-400/30">
+                  <p className="text-foreground">
+                    {lead.contacts.some((c) => c.type === "mobile")
+                      ? "WhatsApp can't reach this lead's mobile. Call them, or add another number below."
+                      : "No mobile number yet, so WhatsApp messages can't be sent."}
+                  </p>
+                  <p className="text-muted-foreground">
+                    The agent can look on Google and the business website. If the number is only on Facebook or
+                    Instagram, open that link and add the number below.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={findingPhone}
+                    onClick={() => void handleFindPhone()}
+                  >
+                    {findingPhone ? (
+                      <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                    ) : (
+                      <Phone className="mr-1.5 size-3.5" />
+                    )}
+                    {findingPhone ? "Looking..." : "Find phone number"}
+                  </Button>
+                </div>
+              )}
               {lead.contacts.length === 0 ? (
                 <p className="text-xs text-muted-foreground">No contacts yet.</p>
               ) : (
@@ -593,6 +641,20 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                         <span className="truncate font-mono text-foreground">{c.value}</span>
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
+                        {c.on_whatsapp === false && (
+                          <Badge
+                            variant="outline"
+                            className="border-amber-500/60 text-[10px] text-amber-700 dark:text-amber-400"
+                            title="WhatsApp could not deliver to this number (not on WhatsApp, or it blocked you). Call instead."
+                          >
+                            Not on WhatsApp
+                          </Badge>
+                        )}
+                        {c.on_whatsapp === true && (
+                          <Badge variant="outline" className="text-[10px] text-emerald-700 dark:text-emerald-400">
+                            On WhatsApp
+                          </Badge>
+                        )}
                         {c.is_primary && <Badge className="text-[10px]">Primary</Badge>}
                         <span className="text-[10px] text-muted-foreground">{c.source}</span>
                       </div>

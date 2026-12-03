@@ -38,6 +38,11 @@ _ENRICHERS = {
         "WebsiteCrawlerEnricher",
         "P3-1",
     ),
+    "places_details": (
+        "app.adapters.enrichment.places_details",
+        "PlaceDetailsEnricher",
+        "find-phones",
+    ),
 }
 _MOCK_ENRICHER = ("app.adapters.enrichment.mock", "MockEnricher", "P0-1")
 

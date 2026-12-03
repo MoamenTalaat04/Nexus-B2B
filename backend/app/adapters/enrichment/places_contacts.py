@@ -14,6 +14,7 @@ class PlacesContactsEnricher:
         lead_name: str,
         website: str | None,
         known: list[ContactCandidate],
+        place_id: str | None = None,
     ) -> list[ContactCandidate]:
         candidates: list[ContactCandidate] = []
         seen: set[tuple[ContactType, str]] = set()
