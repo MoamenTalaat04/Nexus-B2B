@@ -96,8 +96,6 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
         return "job"
 
     for target in (
-        "app.api.icp.enqueue",
-        "app.api.runs_trigger.enqueue",
         "app.api.webhooks_whatsapp.enqueue",
         "app.api.insights.enqueue",
         "app.services.messaging.enqueue",

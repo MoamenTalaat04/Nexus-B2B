@@ -10,7 +10,7 @@ import {
   Loader2,
   MessageCircle,
   Plus,
-  QrCode,
+  RefreshCw,
   Sparkles,
   Trash2,
   X,
@@ -23,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { ApiError, api } from "@/lib/api";
 import type { SequenceStepIn, SettingsOut } from "@/lib/settings-types";
 import { cn } from "@/lib/utils";
+import { WhatsAppQrLink } from "./whatsapp-qr-link";
 
 interface ChannelStatusItem {
   channel: string;
@@ -66,9 +67,8 @@ export function ChannelsSettingsPanel({
 
   // Modal fields
   const [waMode, setWaMode] = useState<"qr_linked" | "cloud_api">("qr_linked");
-  const [waQrStatus, setWaQrStatus] = useState<string>("IDLE");
-  const [waQrImage, setWaQrImage] = useState<string | null>(null);
-  const [waQrError, setWaQrError] = useState<string | null>(null);
+  // "Change number": confirm first, then unlink the current number and show a fresh QR code.
+  const [confirmChange, setConfirmChange] = useState(false);
   const [accountLabel, setAccountLabel] = useState("");
   const [secretValue, setSecretValue] = useState("");
   const [phoneNumberId, setPhoneNumberId] = useState("");
@@ -127,49 +127,13 @@ export function ChannelsSettingsPanel({
     };
   }, []);
 
-  useEffect(() => {
-    if (activeModal !== "whatsapp" || waMode !== "qr_linked") return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+  const handleQrLinked = useCallback(() => {
+    setActiveModal(null);
+    setMessage("WhatsApp linked successfully.");
+    void loadChannels();
+  }, [loadChannels]);
 
-    const pollQr = async () => {
-      try {
-        const res = await api.get<{
-          status: string;
-          qr_data_url?: string | null;
-          waha_available: boolean;
-          error?: string | null;
-        }>("/channels/whatsapp/qr");
-        if (cancelled) return;
-        setWaQrStatus(res.status);
-        setWaQrImage(res.qr_data_url ?? null);
-        setWaQrError(res.error ?? null);
-
-        if (res.status === "WORKING") {
-          setActiveModal(null);
-          setMessage("WhatsApp linked via QR Code successfully.");
-          void loadChannels();
-          return;
-        }
-        if (res.waha_available) {
-          timer = setTimeout(() => void pollQr(), 3000);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setWaQrStatus("UNAVAILABLE");
-          setWaQrError(err instanceof ApiError ? err.message : "Could not load QR code.");
-        }
-      }
-    };
-
-    void pollQr();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
-  }, [activeModal, waMode, loadChannels]);
-
-  function openModal(ch: ModalChannel) {
+  function openModal(ch: ModalChannel, { change = false }: { change?: boolean } = {}) {
     setError(null);
     setMessage(null);
     setAccountLabel("");
@@ -177,10 +141,24 @@ export function ChannelsSettingsPanel({
     setPhoneNumberId("");
     setWabaId("");
     setWaMode("qr_linked");
-    setWaQrStatus("STARTING");
-    setWaQrImage(null);
-    setWaQrError(null);
+    setConfirmChange(change);
     setActiveModal(ch);
+  }
+
+  async function handleConfirmChange() {
+    setModalBusy(true);
+    setError(null);
+    try {
+      // Unlinks the current number (and logs the QR device out) so the new phone can scan.
+      await api.delete("/channels/whatsapp");
+      await loadChannels();
+      setConfirmChange(false);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not unlink the current number.");
+      setActiveModal(null);
+    } finally {
+      setModalBusy(false);
+    }
   }
 
   async function handleAuthorizeSubmit(e: FormEvent) {
@@ -315,17 +293,29 @@ export function ChannelsSettingsPanel({
         </CardHeader>
         <CardContent className="pt-0">
           {isConnected ? (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-xs dark:border-[#223D27] dark:bg-[#0A140C]/60">
-              <span className="truncate font-medium text-foreground">
-                {conn?.account_label || conn?.display_phone_number || "Connected"}
-              </span>
-              <button
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface/60 px-3 py-2 text-xs dark:border-[#223D27] dark:bg-[#0A140C]/60">
+                <span dir="auto" className="truncate font-medium text-foreground">
+                  {conn?.display_phone_number || conn?.account_label || "Connected"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleDisconnect()}
+                  className="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
+                >
+                  Disconnect
+                </button>
+              </div>
+              <Button
                 type="button"
-                onClick={() => void handleDisconnect()}
-                className="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
+                variant="outline"
+                size="sm"
+                onClick={() => openModal("whatsapp", { change: true })}
+                className="w-full justify-center text-xs"
               >
-                Disconnect
-              </button>
+                <RefreshCw className="mr-1.5 size-3.5" />
+                Change number
+              </Button>
             </div>
           ) : (
             <Button
@@ -333,7 +323,7 @@ export function ChannelsSettingsPanel({
               onClick={() => openModal("whatsapp")}
               className="w-full justify-center bg-[#122616] text-xs font-semibold text-white hover:bg-[#1B3821] dark:bg-lime-500 dark:text-[#0A140C] dark:hover:bg-lime-400"
             >
-              Authorize
+              Link WhatsApp
               <ExternalLink className="ml-1.5 size-3.5" />
             </Button>
           )}
@@ -364,17 +354,17 @@ export function ChannelsSettingsPanel({
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-foreground">
               <Link2 className="size-4 text-primary dark:text-lime-400" />
-              Channels
+              Link your WhatsApp
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Connect WhatsApp so the AI agent can reach out to leads, chat with them, and update their status automatically. WhatsApp is the only channel Nexus sends messages on.
+              Link the WhatsApp number the AI agent uses to reach out to leads, chat with them, and update their status automatically. Already linked? Use Change number to switch to another one.
             </p>
           </div>
 
           {loadingChannels ? (
             <div className="flex min-h-[200px] items-center justify-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="size-4 animate-spin text-primary" />
-              Loading channels...
+              Loading WhatsApp...
             </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">{renderWhatsAppCard()}</div>
@@ -585,13 +575,44 @@ export function ChannelsSettingsPanel({
             <div className="mb-4 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <WhatsAppIcon />
-                <h3 className="text-base font-bold text-foreground">Authorize WhatsApp</h3>
+                <h3 className="text-base font-bold text-foreground">
+                  {channels.whatsapp?.status === "connected" || confirmChange
+                    ? "Change WhatsApp number"
+                    : "Link your WhatsApp"}
+                </h3>
               </div>
               <Button type="button" variant="ghost" size="icon" onClick={() => setActiveModal(null)}>
                 <X className="size-4" />
               </Button>
             </div>
 
+            {confirmChange ? (
+              <div className="space-y-4">
+                <p className="text-sm text-muted-foreground">
+                  Unlink{" "}
+                  <span dir="auto" className="font-semibold text-foreground">
+                    {channels.whatsapp?.display_phone_number ||
+                      channels.whatsapp?.account_label ||
+                      "the current number"}
+                  </span>{" "}
+                  and link a new one? The agent cannot send messages until the new number is linked.
+                </p>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" variant="outline" disabled={modalBusy} onClick={() => setActiveModal(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={modalBusy}
+                    onClick={() => void handleConfirmChange()}
+                    className="bg-gradient-to-r from-[#10B981] to-[#84CC16] font-semibold text-[#0A140C]"
+                  >
+                    {modalBusy && <Loader2 className="mr-1.5 size-3.5 animate-spin" />}
+                    Unlink &amp; show QR code
+                  </Button>
+                </div>
+              </div>
+            ) : (
             <form onSubmit={handleAuthorizeSubmit} className="space-y-4">
               {activeModal === "whatsapp" && (
                 <>
@@ -620,27 +641,7 @@ export function ChannelsSettingsPanel({
 
                   {waMode === "qr_linked" ? (
                     <div className="space-y-3">
-                      <div className="flex items-center gap-4 rounded-xl border border-border/80 bg-surface/60 p-4 dark:border-[#223D27]">
-                        <div className="flex size-28 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-dashed border-emerald-500/50 bg-white p-1.5 text-emerald-700">
-                          {waQrImage ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={waQrImage} alt="WhatsApp QR Code" className="size-full object-contain" />
-                          ) : waQrStatus === "STARTING" || waQrStatus === "SCAN_QR_CODE" ? (
-                            <Loader2 className="size-8 animate-spin text-emerald-600" />
-                          ) : (
-                            <QrCode className="size-12 opacity-60" />
-                          )}
-                        </div>
-                        <div className="space-y-1 text-xs text-muted-foreground">
-                          <p className="font-semibold text-foreground">Connect your WhatsApp account</p>
-                          <p>1. Open WhatsApp on your phone.</p>
-                          <p>2. Tap Menu &gt; Linked Devices.</p>
-                          <p>3. Scan the QR code ({waQrStatus.replace(/_/g, " ")}).</p>
-                          {waQrError && (
-                            <p className="pt-1 text-[11px] text-amber-600 dark:text-amber-400">{waQrError}</p>
-                          )}
-                        </div>
-                      </div>
+                      <WhatsAppQrLink onLinked={handleQrLinked} />
                       <div className="space-y-1.5">
                         <Label htmlFor="wa-phone">Fallback / Label Number (optional if scanning QR)</Label>
                         <Input
@@ -703,6 +704,7 @@ export function ChannelsSettingsPanel({
                 </Button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

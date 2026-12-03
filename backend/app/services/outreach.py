@@ -136,6 +136,7 @@ async def due_leads(session: AsyncSession, tenant_id: uuid.UUID, now: datetime, 
         select(Lead)
         .where(
             Lead.tenant_id == tenant_id,
+            Lead.deleted_at.is_(None),
             Lead.agent_paused.is_(False),
             Lead.status.in_(DUE_STATUSES),
             or_(

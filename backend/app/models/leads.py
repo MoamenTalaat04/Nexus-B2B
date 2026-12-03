@@ -90,6 +90,8 @@ class Lead(UUIDPkMixin, TimestampMixin, TenantMixin, Base):
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ref_code: Mapped[str] = mapped_column(Text, nullable=False, default=new_ref_code)
     dedupe_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Soft delete (DELETE /leads/{id}): hidden everywhere, but the row keeps its dedupe_key and opt-out.
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Contact(UUIDPkMixin, TimestampMixin, TenantMixin, Base):

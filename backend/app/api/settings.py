@@ -8,6 +8,8 @@ Rules checked after merging the change with the stored values:
 - quiet_hours_start < quiet_hours_end (the sending window, Africa/Cairo);
 - onboarding_completed=true needs company_name, at least one product and one target region
   (POST /icp/generate answers 400 onboarding_incomplete until it is true);
+- when onboarding_completed goes false → true, the first ICP build is queued and, once it is ready, the first
+  sourcing run (services/setup_kickoff.py), so the owner does not have to press any more buttons;
 - only an owner can change settings (members get 403).
 """
 
@@ -38,6 +40,7 @@ from app.schemas.settings import (
     SettingsOut,
     SettingsUpdate,
 )
+from app.services import setup_kickoff
 from app.services.company_assist import (
     assist_company_field,
     extract_offerings_from_source,
@@ -123,8 +126,12 @@ async def put_settings(
 ) -> SettingsOut:
     if user.role != "owner":
         raise AppError("forbidden", "Only the account owner can change the settings.", status_code=403)
+    was_onboarded = (await get_settings_for(session, user.tenant_id)).onboarding_completed
     row = await update_settings(session, user.tenant_id, body)
     await session.commit()
+    if not was_onboarded and row.onboarding_completed:
+        # Setup just finished: build the first ICP, then find the first leads, without more clicks.
+        await setup_kickoff.kickoff_after_onboarding(session, user.tenant_id)
     await session.refresh(row)
     return to_out(row)
 

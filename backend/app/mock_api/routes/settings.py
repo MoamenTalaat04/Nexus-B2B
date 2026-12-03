@@ -152,10 +152,31 @@ async def update_settings(
     if "first_touch_mode" in data and data["first_touch_mode"] is not None:
         data["first_touch_mode"] = data["first_touch_mode"].value
 
+    was_onboarded = s.onboarding_completed
     for key, val in data.items():
         setattr(s, key, val)
     s.updated_at = datetime.now(UTC)
+    if not was_onboarded and s.onboarding_completed:
+        await _kickoff_after_onboarding(current_user)
     return _to_out(s)
+
+
+async def _kickoff_after_onboarding(current_user: CurrentUser) -> None:
+    """As services/setup_kickoff: the first ICP, then the first leads (the mock finishes the ICP at once)."""
+    from app.mock_api.routes.icp import advance_icp_run, generate_icp
+    from app.mock_api.routes.runs import trigger_sourcing
+
+    store = get_store()
+    started = await generate_icp(current_user)
+    run = store.runs[started.run_id]
+    run.trigger = "chained"
+    while run.status not in ("succeeded", "failed"):
+        advance_icp_run(store, run)
+    try:
+        sourcing = await trigger_sourcing(None, current_user)
+        store.runs[sourcing.run_id].trigger = "chained"
+    except AppError:
+        pass  # e.g. a search is already running
 
 
 @router.get("/geo")

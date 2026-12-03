@@ -27,7 +27,6 @@ from app.models.enums import MessageStatus, StepType
 from app.models.leads import Lead
 from app.models.messaging import Message, MessageTemplate
 from app.models.runs import AgentStep
-from app.models.tenants import BusinessSettings
 from app.services import messaging, outreach
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
@@ -114,7 +113,12 @@ async def _messages(
     rows = await session.execute(
         select(Message, Lead)
         .join(Lead, Lead.id == Message.lead_id)
-        .where(Message.tenant_id == tenant_id, Lead.tenant_id == tenant_id, Message.status == status.value)
+        .where(
+            Message.tenant_id == tenant_id,
+            Lead.tenant_id == tenant_id,
+            Lead.deleted_at.is_(None),
+            Message.status == status.value,
+        )
         .order_by(Message.created_at)
     )
     return [(m, lead) for m, lead in rows.all()]
@@ -171,20 +175,6 @@ def _item(
         "created_at": message.created_at,
         "lead": _lead(lead),
     }
-
-
-async def _wa_link(
-    session: AsyncSession, settings: BusinessSettings, lead: Lead, text: str
-) -> tuple[str | None, str | None]:
-    if settings.demo_mode:
-        target = messaging.resolve_demo_target(settings, lead.id)
-        if target is None:
-            return None, "demo_whitelist_empty"
-    else:
-        target = await messaging.primary_mobile(session, lead.tenant_id, lead.id)
-        if target is None:
-            return None, "no_mobile"
-    return messaging.build_wa_link(target, text), None
 
 
 async def _validate_params(
@@ -291,7 +281,7 @@ async def get_assisted(
     rationales = await _rationales(session, user.tenant_id, [m.id for m, _ in rows])
     items: list[AssistedItem] = []
     for message, lead in rows:
-        link, link_error = await _wa_link(session, settings, lead, message.body)
+        link, link_error = await messaging.wa_link_for(session, settings, lead, message.body)
         items.append(
             AssistedItem(
                 **_item(message, lead, rationales.get(str(message.id)), None),
@@ -348,7 +338,11 @@ async def simulate_inbound_reply(
     from app.workers.jobs.inbound import process_inbound_message
 
     lead = (
-        await session.execute(select(Lead).where(Lead.id == body.lead_id, Lead.tenant_id == user.tenant_id))
+        await session.execute(
+            select(Lead).where(
+                Lead.id == body.lead_id, Lead.tenant_id == user.tenant_id, Lead.deleted_at.is_(None)
+            )
+        )
     ).scalar_one_or_none()
     if lead is None:
         raise AppError("not_found", "Lead not found.", status_code=404)

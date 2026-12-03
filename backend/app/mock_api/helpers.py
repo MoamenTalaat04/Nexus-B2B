@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import urllib.parse
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -15,7 +16,7 @@ from app.core.errors import AppError
 from app.core.lead_state import ALLOWED, TERMINAL
 from app.core.security import COOKIE_NAME, JWT_ALGORITHM, CurrentUser
 from app.mock_api.state import MockStore, MockUser
-from app.models.enums import LeadStatus, ReplyIntent
+from app.models.enums import ContactType, LeadStatus, ReplyIntent
 
 TOKEN_TTL_DAYS = 7
 
@@ -185,3 +186,26 @@ def get_tenant_settings(store: MockStore, tenant_id: uuid.UUID) -> Any:
         if s.tenant_id == tenant_id:
             return s
     raise AppError("not_found", "Business settings not found", status_code=404)
+
+
+def mock_wa_link(
+    store: MockStore, settings_row: Any, lead_id: uuid.UUID, text: str
+) -> tuple[str | None, str | None]:
+    """(wa.me link, error) for an assisted message, as messaging.wa_link_for: demo mode opens a whitelisted
+    test phone, never the lead's real number."""
+    if settings_row.demo_mode:
+        target = settings_row.demo_whitelist[0] if settings_row.demo_whitelist else None
+        error = "demo_whitelist_empty"
+    else:
+        target = next(
+            (
+                c.value
+                for c in store.contacts.values()
+                if c.lead_id == lead_id and c.type == ContactType.MOBILE.value and c.is_primary
+            ),
+            None,
+        )
+        error = "no_mobile"
+    if not target:
+        return None, error
+    return f"https://wa.me/{target.lstrip('+')}?text={urllib.parse.quote(text)}", None

@@ -8,7 +8,7 @@ PUT  /api/v1/icp/active     {company_profile, icp, notes?} → saves an edited c
 
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends
@@ -18,14 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.core.security import CurrentUser, get_current_user
 from app.core.tenancy import get_settings_for
-from app.core.tracing import create_queued_run
 from app.db import get_session
-from app.models.enums import AgentRunKind, AgentRunStatus
 from app.models.icp import IcpVersion
-from app.models.runs import AgentRun
 from app.schemas.agent_io import ICP, CompanyProfile
-from app.services import icp_service
-from app.workers.queue import enqueue
+from app.services import icp_service, setup_kickoff
 
 logger = logging.getLogger("app.api.icp")
 router = APIRouter(prefix="/icp", tags=["icp"])
@@ -95,21 +91,7 @@ async def generate_icp(
     session: AsyncSession = Depends(get_session),
 ) -> GenerateOut:
     await _require_onboarding(session, user.tenant_id)
-    run_id = await create_queued_run(
-        session, user.tenant_id, AgentRunKind.ICP_BUILD, trigger="manual", input={}
-    )
-    await session.commit()
-    try:
-        await enqueue("job_build_icp", tenant_id=str(user.tenant_id), run_id=str(run_id))
-    except Exception as exc:
-        logger.exception("could not enqueue job_build_icp")
-        run = await session.get(AgentRun, run_id)
-        if run is not None:
-            run.status = AgentRunStatus.FAILED.value
-            run.error = "The background worker queue is not reachable."
-            run.finished_at = datetime.now(UTC)
-            await session.commit()
-        raise AppError("queue_unavailable", "Could not start the agent. Try again in a minute.", 503) from exc
+    run_id = await setup_kickoff.queue_icp_build(session, user.tenant_id, trigger="manual")
     return GenerateOut(run_id=run_id)
 
 

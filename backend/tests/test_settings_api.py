@@ -6,9 +6,11 @@ from typing import Any
 import jwt
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings as app_settings
+from app.models.runs import AgentRun
 from app.models.tenants import Tenant
 
 
@@ -33,6 +35,19 @@ PRODUCT = {
     "price_range": "120-250 EGP",
     "min_order": "1 dozen",
 }
+
+
+@pytest.fixture(autouse=True)
+def queued(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """Finishing onboarding queues the first ICP build; never reach Redis from these tests."""
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    async def fake_enqueue(job_name: str, **kwargs: Any) -> str:
+        calls.append((job_name, kwargs))
+        return "job"
+
+    monkeypatch.setattr("app.workers.queue.enqueue", fake_enqueue)
+    return calls
 
 
 async def put(client: AsyncClient, tenant: Tenant, body: dict[str, Any], role: str = "owner") -> Any:
@@ -227,3 +242,51 @@ async def test_geo(client: AsyncClient, tenant: Tenant) -> None:
     cairo = next(g for g in body["governorates"] if g["name"] == "Cairo")
     assert cairo["name_ar"] == "القاهرة"
     assert {"name": "Nasr City", "name_ar": "مدينة نصر"} in cairo["cities"]
+
+
+async def test_finishing_onboarding_starts_the_icp_then_sourcing(
+    client: AsyncClient, session: AsyncSession, tenant: Tenant, queued: list[tuple[str, dict[str, Any]]]
+) -> None:
+    basics = {
+        "company_name": "Little Stars",
+        "products": [PRODUCT],
+        "target_regions": [{"governorate": "Cairo"}],
+    }
+    assert (await put(client, tenant, basics)).status_code == 200
+    assert queued == []  # not finished yet
+
+    resp = await put(client, tenant, {"onboarding_completed": True})
+    assert resp.status_code == 200, resp.text
+    run = (
+        await session.execute(
+            select(AgentRun).where(AgentRun.tenant_id == tenant.id).order_by(AgentRun.created_at.desc())
+        )
+    ).scalar_one()
+    assert (run.kind, run.trigger, run.status) == ("icp_build", "chained", "queued")
+    assert queued == [
+        ("job_build_icp", {"tenant_id": str(tenant.id), "run_id": str(run.id), "then_source": True})
+    ]
+
+    # Later saves (even sending onboarding_completed again) do not start it again.
+    await put(client, tenant, {"tone": "formal", "onboarding_completed": True})
+    assert len(queued) == 1
+
+
+async def test_onboarding_is_saved_even_with_the_queue_down(
+    client: AsyncClient, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken_enqueue(job_name: str, **kwargs: Any) -> str:
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr("app.workers.queue.enqueue", broken_enqueue)
+    resp = await put(
+        client,
+        tenant,
+        {
+            "company_name": "Little Stars",
+            "products": [PRODUCT],
+            "target_regions": [{"governorate": "Cairo"}],
+            "onboarding_completed": True,
+        },
+    )
+    assert resp.status_code == 200 and resp.json()["onboarding_completed"] is True

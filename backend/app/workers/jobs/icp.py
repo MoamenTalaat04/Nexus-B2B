@@ -11,11 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import icp_builder
 from app.agents.llm import LLMInvalidOutput, LLMOutputTruncated, LLMRefused
+from app.core.errors import AppError
 from app.core.tenancy import get_settings_for
 from app.core.tracing import agent_run
 from app.db import SessionLocal
 from app.models.enums import AgentRunKind, StepType
-from app.services import icp_service
+from app.services import icp_service, setup_kickoff
 from app.services import knowledge as knowledge_service
 
 logger = logging.getLogger("app.jobs.icp")
@@ -74,7 +75,10 @@ async def run_icp_build(
         return version
 
 
-async def job_build_icp(ctx: dict[str, Any], tenant_id: str, run_id: str | None = None) -> dict[str, Any]:
+async def job_build_icp(
+    ctx: dict[str, Any], tenant_id: str, run_id: str | None = None, then_source: bool = False
+) -> dict[str, Any]:
+    """Build the ICP. With then_source (onboarding just finished), queue the first sourcing run after it."""
     tid = uuid.UUID(str(tenant_id))
     rid = uuid.UUID(str(run_id)) if run_id else None
     async with SessionLocal() as session:
@@ -83,4 +87,14 @@ async def job_build_icp(ctx: dict[str, Any], tenant_id: str, run_id: str | None 
         except IcpBuildError as exc:  # already recorded on the run; no traceback noise in the worker log
             logger.warning("ICP build failed for tenant %s: %s", tid, exc)
             return {"status": "failed", "error": str(exc)}
-    return {"status": "succeeded", "version": version}
+        sourcing_run_id: str | None = None
+        if then_source:
+            try:
+                sourcing_run_id = str(
+                    await setup_kickoff.queue_sourcing(
+                        session, tid, trigger="chained", mode=setup_kickoff.first_run_mode()
+                    )
+                )
+            except AppError as exc:  # e.g. a search is already running: the owner can press the button later
+                logger.warning("first sourcing run not started for tenant %s: %s", tid, exc.code)
+    return {"status": "succeeded", "version": version, "sourcing_run_id": sourcing_run_id}

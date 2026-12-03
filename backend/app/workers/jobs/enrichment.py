@@ -47,6 +47,7 @@ async def run_enrich_leads(
                     .where(
                         Lead.tenant_id == tenant_id,
                         Lead.id.in_(lead_ids),
+                        Lead.deleted_at.is_(None),
                         Lead.status == LeadStatus.QUALIFIED.value,
                     )
                     .order_by(Lead.created_at.asc(), Lead.id.asc())

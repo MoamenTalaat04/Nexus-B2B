@@ -10,6 +10,7 @@ PUT  /api/v1/channels/whatsapp/templates/{id} {purpose: "intro"|"followup"|null}
 The access token is stored encrypted (app.core.crypto) and is never returned. Only owners can change channels.
 """
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -30,6 +31,8 @@ from app.db import get_session
 from app.models.enums import ChannelType
 from app.models.messaging import ChannelConnection, MessageTemplate
 from app.services.messaging import get_whatsapp_connection
+
+logger = logging.getLogger("app.api.channels")
 
 router = APIRouter(prefix="/channels", tags=["channels"])
 
@@ -291,7 +294,8 @@ async def disconnect_channel(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> ChannelOut:
-    """Disconnect a channel and clear its stored secrets."""
+    """Disconnect a channel and clear its stored secrets. A QR-linked WhatsApp is also logged out of the
+    gateway, so the next QR scan can link a different number ("Change number")."""
     _owner(user)
     row = (
         await session.execute(
@@ -301,6 +305,15 @@ async def disconnect_channel(
             )
         )
     ).scalar_one_or_none()
+    if row is not None and (row.config or {}).get("provider") == "whatsapp_qr":
+        from app.adapters.channels.waha import WhatsAppQRAdapter
+
+        default_name = f"tenant_{str(user.tenant_id).replace('-', '')}"
+        session_name = (row.config or {}).get("session_name") or default_name
+        try:
+            await WhatsAppQRAdapter(session_name=str(session_name)).logout_session()
+        except Exception:  # the gateway may be down; the connection is still marked disconnected
+            logger.warning("could not log out the WhatsApp QR session for tenant %s", user.tenant_id)
     if row is not None:
         row.status = "disconnected"
         row.secrets_encrypted = None

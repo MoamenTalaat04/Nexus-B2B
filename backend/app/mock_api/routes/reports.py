@@ -33,7 +33,7 @@ async def reports_summary(
 ) -> dict[str, Any]:
     store = get_store()
     tid = current_user.tenant_id
-    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid]
+    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid and lead.deleted_at is None]
     messages = [m for m in store.messages.values() if m.tenant_id == tid]
     runs = [r for r in store.runs.values() if r.tenant_id == tid]
     outcomes = [o for o in store.outcomes.values() if o.tenant_id == tid]
@@ -105,7 +105,7 @@ async def reports_summary(
 async def reports_funnel(current_user: CurrentUser = Depends(get_mock_current_user)) -> dict[str, Any]:
     store = get_store()
     tid = current_user.tenant_id
-    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid]
+    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid and lead.deleted_at is None]
     messages = [m for m in store.messages.values() if m.tenant_id == tid]
     replied_ids = {m.lead_id for m in messages if m.direction == MessageDirection.INBOUND.value}
 
@@ -137,7 +137,7 @@ async def reports_segments(
 ) -> dict[str, Any]:
     store = get_store()
     tid = current_user.tenant_id
-    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid]
+    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid and lead.deleted_at is None]
     messages = [m for m in store.messages.values() if m.tenant_id == tid]
     replied_ids = {m.lead_id for m in messages if m.direction == MessageDirection.INBOUND.value}
 
@@ -221,7 +221,7 @@ async def reports_timeseries(
 ) -> dict[str, Any]:
     store = get_store()
     tid = current_user.tenant_id
-    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid]
+    leads = [lead for lead in store.leads.values() if lead.tenant_id == tid and lead.deleted_at is None]
     messages = [m for m in store.messages.values() if m.tenant_id == tid]
 
     counts_by_day: dict[str, int] = defaultdict(int)
