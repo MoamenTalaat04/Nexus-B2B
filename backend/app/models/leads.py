@@ -29,7 +29,7 @@ from app.core.refcodes import new_ref_code
 from app.models.base import Base, TenantMixin, TimestampMixin, UUIDPkMixin
 from app.models.enums import ContactType, LeadStatus, enum_check
 
-CONTACT_SOURCES = ("google_places", "website", "manual", "lead_initiated")
+CONTACT_SOURCES = ("google_places", "website", "web_search", "manual", "lead_initiated")
 ACTORS = ("agent", "user", "system")
 OUTCOMES = ("won", "lost")
 

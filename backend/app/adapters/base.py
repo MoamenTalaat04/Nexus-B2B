@@ -70,10 +70,12 @@ class Enricher(Protocol):
         website: str | None,
         known: list[ContactCandidate],
         place_id: str | None = None,
+        area: str | None = None,
     ) -> list[ContactCandidate]: ...
 
-    # place_id: the lead's Google place id. Only the find-phones job passes it (P3-1 enrichment does not); the
-    # places_details enricher acts on it, every other enricher ignores it.
+    # place_id (the lead's Google place id) and area (its city / governorate) are passed only by the
+    # find-phones job (P3-1 enrichment does not); places_details and web_phone_search use them, the others
+    # ignore them.
 
 
 class SendResult(BaseModel):

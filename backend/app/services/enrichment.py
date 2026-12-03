@@ -18,7 +18,7 @@ from app.models.leads import Contact, Lead
 
 logger = logging.getLogger("app.services.enrichment")
 
-VALID_CONTACT_SOURCES = {"google_places", "website", "manual", "lead_initiated"}
+VALID_CONTACT_SOURCES = {"google_places", "website", "web_search", "manual", "lead_initiated"}
 
 
 def _candidate_key(candidate: ContactCandidate) -> tuple[ContactType, str]:
@@ -139,12 +139,14 @@ async def collect_contacts(
     *,
     db_lock: asyncio.Lock | None = None,
     place_id: str | None = None,
+    area: str | None = None,
+    extra_enrichers: list[Any] | None = None,
 ) -> list[Contact]:
     """Run all configured enrichers and persist the merged contacts (no status change). `place_id` is passed
     on
     to the enrichers only when set (find-phones), so the places_details lookup runs only there."""
     lock = db_lock or asyncio.Lock()
-    enrichers = registry.get_enrichers()
+    enrichers = [*registry.get_enrichers(), *(extra_enrichers or [])]
     async with lock:
         existing = await _existing_contacts(session, lead)
     merged: dict[tuple[ContactType, str], ContactCandidate] = {}
@@ -172,7 +174,7 @@ async def collect_contacts(
         name = str(getattr(enricher, "name", enricher.__class__.__name__))
         started = __import__("time").perf_counter()
         try:
-            extra: dict[str, Any] = {"place_id": place_id} if place_id else {}
+            extra: dict[str, Any] = {k: v for k, v in (("place_id", place_id), ("area", area)) if v}
             candidates = await enricher.enrich(
                 lead_name=lead.name,
                 website=lead.website,

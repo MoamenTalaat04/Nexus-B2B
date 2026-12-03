@@ -68,17 +68,22 @@ outside the 24h window) and the Excel export. Opted-out leads cannot be moved or
 
 ### Finding missing phone numbers (`phone_finder.py`)
 
-Leads without a mobile cannot get a WhatsApp message. `find_missing_phones` takes every non-deleted, non-opted-out
-lead of the tenant without a mobile contact and runs the enrichers through `enrichment.collect_contacts`:
+Leads without a mobile cannot get a WhatsApp message, so the agent looks for the number by itself; there is no
+button. `find_missing_phones` takes every non-deleted, non-opted-out lead of the tenant without a mobile contact
+(not searched in the last 7 days) and runs, through `enrichment.collect_contacts`:
 
 1. the phone Google already returned (stored in `lead.raw`),
-2. a Place Details lookup with the lead's Google place id (official Places API, only when no phone is known),
-3. the business website crawl.
+2. the business website and its contact pages,
+3. a Google web search for the number (`web_phone_search`, with the Serper / CSE key from Super Admin → Search
+   sources): one query for the business's number, then one over its Facebook and Instagram pages. Numbers are read
+   from Google's results and kept only when the same result names the business. Facebook and Instagram themselves
+   are never opened (their terms forbid scraping and they need a login),
+4. in the daily run, a Place Details lookup with the lead's Google place id (official Places API).
 
-Found numbers become contacts; a `no_contact` lead that gets a mobile moves to `enriched` and the outreach tick picks
-it up. It runs after every sourcing run for the new leads (website crawl only), from **Find missing phones** on the
-Leads page (POST `/leads/find-phones`) and from **Find phone number** on a lead page. Facebook and Instagram pages
-are never scraped: when the website links to one, the link is saved and the owner adds the number by hand.
+It runs after every sourcing run for the new leads and every day (with the 09:00 cycle) for older leads. Found
+numbers become contacts; a `no_contact` lead that gets a mobile moves to `enriched` and the outreach tick picks it
+up. `lead.raw.phone_search` records the last search (`at`, `found`). Without a search key step 3 is skipped and the
+run's `find_phones.sources` step says so.
 
 ### Numbers that are not on WhatsApp (`contacts.on_whatsapp`)
 

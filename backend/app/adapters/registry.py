@@ -69,6 +69,16 @@ def get_search_source(name: str = "google_places") -> SearchSource:
     return source
 
 
+def get_phone_web_search(api_key: str, base_url: str = "", extra_config: str = "") -> Enricher | None:
+    """The web search phone enricher (find-phones) with the Super Admin's search key, or None without a key or
+    in mock mode (tests and development never call a real search API)."""
+    if settings.USE_MOCK_ADAPTERS or not api_key:
+        return None
+    cls = _load("app.adapters.enrichment.web_phone_search", "WebPhoneSearchEnricher", "find-phones")
+    enricher: Enricher = cls(api_key=api_key, base_url=base_url, extra_config=extra_config)
+    return enricher
+
+
 def get_enrichers() -> list[Enricher]:
     """All configured contact enrichers, or the deterministic mock in mock mode."""
     if settings.USE_MOCK_ADAPTERS:

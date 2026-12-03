@@ -133,7 +133,6 @@ export interface RunOut {
   total_input_tokens: number;
   total_output_tokens: number;
   total_cost_usd: number;
-  output_summary?: Record<string, unknown> | null;
 }
 
 export interface RunListOut {

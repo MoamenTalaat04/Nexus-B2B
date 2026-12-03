@@ -16,9 +16,11 @@ so unrelated unavailable providers do not break application startup.
 
 - Search: `SearchSource.search(...)`
 - Enrichment: `Enricher.enrich(...)`. Enrichers: `places_contacts` (the phone Google already returned),
-  `website_crawler` (the business website and its contact pages, robots.txt respected) and `places_details`
+  `website_crawler` (the business website and its contact pages, robots.txt respected), `places_details`
   (find-phones: the official Places API Place Details lookup, only when the caller passes `place_id` and no phone
-  is known; it uses `GOOGLE_PLACES_API_KEY`). Google Maps, Facebook and Instagram pages are never scraped.
+  is known; it uses `GOOGLE_PLACES_API_KEY`) and `web_phone_search` (find-phones: Google results through Serper /
+  CSE, built by `registry.get_phone_web_search` with the Super Admin's key, never in mock mode). Google Maps,
+  Facebook and Instagram pages are never scraped.
 - Channels: `ChannelAdapter.send_template(...)`, `send_text(...)`, `check_connection(...)`, and
   `list_templates(...)`
 - Notifications: `Notifier.notify(...)`

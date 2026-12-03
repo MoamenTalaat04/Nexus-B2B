@@ -42,6 +42,7 @@ class PlaceDetailsEnricher:
         website: str | None,
         known: list[ContactCandidate],
         place_id: str | None = None,
+        area: str | None = None,
     ) -> list[ContactCandidate]:
         if not place_id or not self._api_key:
             return []

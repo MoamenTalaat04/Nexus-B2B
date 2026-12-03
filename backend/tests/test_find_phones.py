@@ -1,10 +1,13 @@
 """find-phones: fill in missing mobiles (Place Details + website crawl), and on_whatsapp (numbers WhatsApp
 cannot reach are skipped, so the owner calls instead)."""
 
+import json
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -16,17 +19,16 @@ from app.adapters import registry
 from app.adapters.base import ContactCandidate
 from app.adapters.channels.mock import MockChannelAdapter, simulate_status
 from app.adapters.enrichment.places_details import PlaceDetailsEnricher
+from app.adapters.enrichment.web_phone_search import WebPhoneSearchEnricher
 from app.models.enums import ContactType, LeadStatus, StepType
 from app.models.leads import Contact, Lead
 from app.models.messaging import Message
-from app.models.runs import AgentRun
 from app.models.tenants import Tenant
 from app.services import messaging, phone_finder
 from tests.test_whatsapp import (  # noqa: F401  (_mock_channel is an autouse fixture)
     MONDAY_NOON,
     PHONE_ID,
     _mock_channel,
-    auth,
     make_lead,
     post_webhook,
     queued_template,
@@ -95,6 +97,92 @@ async def test_place_details_skips_without_place_id_key_or_when_a_phone_is_known
     assert seen == []  # never paid for a lookup
 
 
+# ===== Web search for the number (Google results, incl. Facebook / Instagram pages)
+
+
+def _serper(responses: list[dict[str, Any]], seen: list[dict[str, Any]]) -> httpx.AsyncClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append({"headers": dict(request.headers), "body": json.loads(request.content)})
+        return httpx.Response(200, json=responses[min(len(seen), len(responses)) - 1])
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+async def test_web_search_reads_numbers_from_results_about_the_business() -> None:
+    seen: list[dict[str, Any]] = []
+    client = _serper(
+        [
+            {
+                "organic": [
+                    {  # another shop: its number must not be taken
+                        "title": "Happy Toys - Nasr City",
+                        "snippet": "اتصل 01011112222",
+                        "link": "https://example.com/happy",
+                    },
+                    {
+                        "title": "بيبي لاند Baby Land | Facebook",
+                        "snippet": "ملابس أطفال · واتساب ٠١٢٢٣٣٣٤٤٤٤ · مدينة نصر",
+                        "link": "https://www.facebook.com/babyland.eg",
+                    },
+                ],
+                "knowledgeGraph": {"title": "Baby Land", "attributes": {"Phone": "+20 15 5555 6666"}},
+            }
+        ],
+        seen,
+    )
+    found = await WebPhoneSearchEnricher(api_key="k", client=client).enrich(
+        lead_name="بيبي لاند Baby Land", website=None, known=[], area="Nasr City Cairo"
+    )
+    assert [(c.value, c.source, c.confidence) for c in found] == [
+        ("+201555556666", "web_search", 0.5),
+        ("+201223334444", "web_search", 0.5),
+    ]
+    assert len(seen) == 1  # found on the first query: no second search
+    assert seen[0]["headers"]["x-api-key"] == "k"
+    assert seen[0]["body"]["gl"] == "eg" and "Nasr City Cairo" in seen[0]["body"]["q"]
+
+
+async def test_web_search_tries_facebook_and_instagram_results_second() -> None:
+    seen: list[dict[str, Any]] = []
+    client = _serper(
+        [
+            {"organic": []},
+            {"organic": [{"title": "Rose Kids | Instagram", "snippet": "Order on WhatsApp 01099998888"}]},
+        ],
+        seen,
+    )
+    found = await WebPhoneSearchEnricher(api_key="k", client=client).enrich(
+        lead_name="Rose Kids", website=None, known=[]
+    )
+    assert [c.value for c in found] == ["+201099998888"]
+    assert "site:facebook.com OR site:instagram.com" in seen[1]["body"]["q"]
+
+
+async def test_web_search_needs_a_key_and_a_distinctive_name() -> None:
+    seen: list[dict[str, Any]] = []
+    client = _serper([{"organic": []}], seen)
+    assert (
+        await WebPhoneSearchEnricher(api_key="", client=client).enrich(
+            lead_name="Rose Kids", website=None, known=[]
+        )
+        == []
+    )
+    assert (
+        await WebPhoneSearchEnricher(api_key="k", client=client).enrich(
+            lead_name="Kids Shop", website=None, known=[]
+        )
+        == []
+    )  # only generic words: any result would match
+    assert seen == []
+
+
+def test_registry_never_builds_the_web_search_in_mock_mode() -> None:
+    assert registry.get_phone_web_search("k") is None
+    with patch.object(registry.settings, "USE_MOCK_ADAPTERS", False):
+        assert registry.get_phone_web_search("") is None
+        assert isinstance(registry.get_phone_web_search("k"), WebPhoneSearchEnricher)
+
+
 # ===== find_missing_phones (service)
 
 
@@ -115,6 +203,7 @@ class _Enricher:
     def __init__(self, hit: str) -> None:
         self.hit = hit
         self.place_ids: dict[str, str | None] = {}
+        self.areas: dict[str, str | None] = {}
 
     async def enrich(
         self,
@@ -123,8 +212,10 @@ class _Enricher:
         website: str | None,
         known: list[ContactCandidate],
         place_id: str | None = None,
+        area: str | None = None,
     ) -> list[ContactCandidate]:
         self.place_ids[lead_name] = place_id
+        self.areas[lead_name] = area
         if lead_name != self.hit:
             return []
         return [
@@ -208,40 +299,42 @@ async def test_find_missing_phones_after_sourcing_skips_places_and_respects_lead
     assert first.status == LeadStatus.NEW.value  # only no_contact leads change status
 
 
-# ===== POST /leads/find-phones
-
-
-async def test_find_phones_endpoint_queues_the_job_for_the_callers_tenant(
-    client: AsyncClient, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+async def test_find_missing_phones_uses_the_web_search_and_waits_a_week_before_retrying(
+    session: AsyncSession, run: _Run, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    tenant = await setup_tenant(session)
-    calls: list[tuple[str, dict[str, Any]]] = []
+    tenant = Tenant(name="Phones D")
+    session.add(tenant)
+    await session.flush()
+    lead = await _lead(session, tenant, "hit", LeadStatus.NEW)
+    lead.city, lead.governorate = "Nasr City", "Cairo"
+    other = await _lead(session, tenant, "nothing", LeadStatus.NEW)
+    web = _Enricher("hit")
 
-    async def fake_enqueue(job: str, **kwargs: Any) -> str:
-        calls.append((job, kwargs))
-        return "job"
+    async def creds(_: AsyncSession) -> tuple[str, str, str]:
+        return ("serper-key", "https://google.serper.dev/search", "")
 
-    monkeypatch.setattr("app.workers.queue.enqueue", fake_enqueue)
-    lead_id = uuid.uuid4()
-    resp = await client.post(
-        "/api/v1/leads/find-phones",
-        json={"lead_ids": [str(lead_id)], "tenant_id": str(uuid.uuid4())},
-        headers=auth(tenant.id),
-    )
-    assert resp.status_code == 202, resp.text
-    run_id = resp.json()["run_id"]
-    assert calls == [
-        (
-            "job_find_missing_phones",
-            {"tenant_id": str(tenant.id), "run_id": run_id, "lead_ids": [str(lead_id)]},
-        )
+    built: list[str] = []
+
+    def get_web(api_key: str, base_url: str = "", extra_config: str = "") -> _Enricher:
+        built.append(api_key)
+        return web
+
+    monkeypatch.setattr(phone_finder, "web_search_credentials", creds)
+    monkeypatch.setattr(registry, "get_phone_web_search", get_web)
+    monkeypatch.setattr(registry, "get_enrichers", lambda: [])
+
+    summary = await phone_finder.find_missing_phones(session, tenant.id, use_places=False)
+
+    assert summary == {"checked": 2, "found": 1, "still_missing": 1, "failed": 0}
+    assert built == ["serper-key"] and web.areas["hit"] == "Nasr City Cairo"
+    await session.refresh(other)
+    assert other.raw["phone_search"]["found"] is False
+    # searched today with no result: not searched again until a week has passed
+    assert await phone_finder.leads_without_mobile(session, tenant.id) == []
+    later = datetime.now(UTC) + phone_finder.RETRY_AFTER + timedelta(minutes=1)
+    assert [x.id for x in await phone_finder.leads_without_mobile(session, tenant.id, now=later)] == [
+        other.id
     ]
-    agent_run = await session.get(AgentRun, uuid.UUID(run_id))
-    assert agent_run is not None and agent_run.tenant_id == tenant.id and agent_run.kind == "enrichment"
-
-    no_body = await client.post("/api/v1/leads/find-phones", headers=auth(tenant.id))
-    assert no_body.status_code == 202 and "lead_ids" not in calls[-1][1]
-    assert (await client.post("/api/v1/leads/find-phones")).status_code == 401
 
 
 # ===== on_whatsapp (not on WhatsApp)

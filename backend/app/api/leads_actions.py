@@ -1,8 +1,6 @@
 """CRM routes (P4-1, CONTRACTS section 11). The list and /leads/stats belong to P2-4 (app/api/leads.py, D).
 
 POST  /api/v1/leads                      add a lead by hand (leads-crud); 409 duplicate_lead
-POST  /api/v1/leads/find-phones          {lead_ids?} queue job_find_missing_phones → 202 {run_id}
-(find-phones)
 DELETE /api/v1/leads/{id}                hide a lead (soft delete, leads-crud); 204
 GET   /api/v1/leads/export.xlsx          Excel export (same filters as the list)
 GET   /api/v1/leads/{id}                 lead + contacts + messages + history + notes + outcome
@@ -17,14 +15,13 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import CurrentUser, get_current_user
 from app.db import get_session
 from app.models.enums import LeadStatus
 from app.schemas.leads import LeadCreateIn, LeadSummaryOut
-from app.services import crm, setup_kickoff
+from app.services import crm
 
 router = APIRouter(prefix="/leads", tags=["crm"])
 
@@ -38,28 +35,6 @@ async def create_lead(
     session: AsyncSession = Depends(get_session),
 ) -> LeadSummaryOut:
     return LeadSummaryOut.from_lead(await crm.create_lead(session, user.tenant_id, data))
-
-
-class FindPhonesIn(BaseModel):
-    lead_ids: list[uuid.UUID] | None = None
-
-
-class FindPhonesOut(BaseModel):
-    run_id: uuid.UUID
-
-
-@router.post("/find-phones", response_model=FindPhonesOut, status_code=202)
-async def find_phones(
-    data: FindPhonesIn | None = None,
-    user: CurrentUser = Depends(get_current_user),
-    session: AsyncSession = Depends(get_session),
-) -> FindPhonesOut:
-    """Look for mobile numbers for the tenant's leads that have none (the job filters by tenant itself)."""
-    lead_ids = data.lead_ids if data is not None else None
-    run_id = await setup_kickoff.queue_find_phones(
-        session, user.tenant_id, trigger="manual", lead_ids=lead_ids
-    )
-    return FindPhonesOut(run_id=run_id)
 
 
 @router.delete("/{lead_id}", status_code=204, response_class=Response)

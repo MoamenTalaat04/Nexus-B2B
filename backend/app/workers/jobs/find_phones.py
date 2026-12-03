@@ -1,4 +1,8 @@
-"""job_find_missing_phones (find-phones): fill in mobile numbers for leads that have none."""
+"""job_find_missing_phones (find-phones): the agent fills in mobile numbers for leads that have none.
+
+Queued by job_run_sourcing for its new leads (use_places=False) and by job_daily_cycle for older leads still
+without a mobile (trigger "schedule"). No API endpoint starts it.
+"""
 
 import uuid
 from typing import Any
@@ -11,18 +15,11 @@ async def job_find_missing_phones(
     ctx: dict[str, Any],
     tenant_id: str,
     lead_ids: list[str] | None = None,
-    run_id: str | None = None,
     use_places: bool = True,
+    trigger: str = "chained",
 ) -> dict[str, Any]:
     tid = uuid.UUID(str(tenant_id))
     lids = [uuid.UUID(str(i)) for i in lead_ids] if lead_ids is not None else None
     async with SessionLocal() as session:
-        summary = await find_missing_phones(
-            session,
-            tid,
-            lids,
-            run_id=uuid.UUID(str(run_id)) if run_id else None,
-            use_places=use_places,
-            trigger="manual" if run_id else "chained",  # the API pre-creates its run; sourcing does not
-        )
+        summary = await find_missing_phones(session, tid, lids, use_places=use_places, trigger=trigger)
     return {"status": "succeeded", **summary}

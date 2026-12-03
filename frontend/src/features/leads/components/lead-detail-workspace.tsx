@@ -41,7 +41,6 @@ import type {
 } from "@/lib/leads-types";
 import { ContactTypeValues, LeadStatusValues, type ContactType, type LeadStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { findMissingPhones } from "../find-phones";
 import { DELETE_LEAD_BUTTON_CLASS, DeleteLeadDialog } from "./delete-lead-dialog";
 
 export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
@@ -59,7 +58,6 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   const [contactType, setContactType] = useState<ContactType>("mobile");
   const [contactValue, setContactValue] = useState("");
   const [addingContact, setAddingContact] = useState(false);
-  const [findingPhone, setFindingPhone] = useState(false);
 
   // Add note
   const [noteBody, setNoteBody] = useState("");
@@ -99,25 +97,6 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
       setLoading(false);
     }
   }, [leadId]);
-
-  async function handleFindPhone() {
-    setError(null);
-    setMessage(null);
-    setFindingPhone(true);
-    try {
-      const summary = await findMissingPhones([leadId]);
-      setMessage(
-        summary.found > 0
-          ? "Found a mobile number for this lead."
-          : "No number found on Google or the website. If it is on Facebook or Instagram, add it below.",
-      );
-      await loadLead();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not look for a phone number.");
-    } finally {
-      setFindingPhone(false);
-    }
-  }
 
   useEffect(() => {
     void Promise.resolve().then(() => loadLead());
@@ -602,27 +581,13 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                 <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-xs dark:border-amber-400/30">
                   <p className="text-foreground">
                     {lead.contacts.some((c) => c.type === "mobile")
-                      ? "WhatsApp can't reach this lead's mobile. Call them, or add another number below."
-                      : "No mobile number yet, so WhatsApp messages can't be sent."}
+                      ? "WhatsApp can't reach this lead's mobile, so call them instead."
+                      : "No mobile number found yet, so WhatsApp messages can't be sent."}
                   </p>
                   <p className="text-muted-foreground">
-                    The agent can look on Google and the business website. If the number is only on Facebook or
-                    Instagram, open that link and add the number below.
+                    The agent searches Google, the business website and its Facebook and Instagram results on its own
+                    after every lead search and once a day, and adds any number it finds here.
                   </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={findingPhone}
-                    onClick={() => void handleFindPhone()}
-                  >
-                    {findingPhone ? (
-                      <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                    ) : (
-                      <Phone className="mr-1.5 size-3.5" />
-                    )}
-                    {findingPhone ? "Looking..." : "Find phone number"}
-                  </Button>
                 </div>
               )}
               {lead.contacts.length === 0 ? (

@@ -340,5 +340,9 @@ async def test_daily_cycle_enqueues_enabled_tenants_on_working_days(
 
     out = await daily_job.job_daily_cycle({})
     assert out["enqueued"] == out["tenants"]
-    assert all(name == "job_run_sourcing" and kw["trigger"] == "schedule" for name, kw in enqueued)
+    sourcing = [kw for name, kw in enqueued if name == "job_run_sourcing"]
+    phones = [kw for name, kw in enqueued if name == "job_find_missing_phones"]
+    assert len(sourcing) == len(phones) == out["tenants"]
+    assert all(kw["trigger"] == "schedule" for kw in sourcing + phones)
+    assert all(kw["use_places"] is True and kw["_job_id"].startswith("daily-phones:") for kw in phones)
     assert daily_job.CRON_JOBS and daily_job.CRON_JOBS[0].hour == {9}
