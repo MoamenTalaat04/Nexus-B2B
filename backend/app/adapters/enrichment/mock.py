@@ -15,6 +15,8 @@ class MockEnricher:
         lead_name: str,
         website: str | None,
         known: list[ContactCandidate],
+        place_id: str | None = None,
+        area: str | None = None,
     ) -> list[ContactCandidate]:
         digest = hashlib.sha256(lead_name.strip().lower().encode()).digest()
         if digest[0] % 2:

@@ -163,17 +163,59 @@ def render_template(body_text: str, params: list[str]) -> str:
 
 
 async def primary_mobile(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid.UUID) -> str | None:
+    """The mobile to message: primary first, skipping numbers WhatsApp reported undeliverable (on_whatsapp
+    false)."""
     row = await session.execute(
         select(Contact.value)
         .where(
             Contact.tenant_id == tenant_id,
             Contact.lead_id == lead_id,
             Contact.type == ContactType.MOBILE.value,
+            Contact.on_whatsapp.is_not(False),
         )
         .order_by(Contact.is_primary.desc(), Contact.confidence.desc(), Contact.created_at)
         .limit(1)
     )
     return row.scalar_one_or_none()
+
+
+async def has_any_mobile(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid.UUID) -> bool:
+    row = await session.execute(
+        select(Contact.id)
+        .where(
+            Contact.tenant_id == tenant_id,
+            Contact.lead_id == lead_id,
+            Contact.type == ContactType.MOBILE.value,
+        )
+        .limit(1)
+    )
+    return row.scalar_one_or_none() is not None
+
+
+def is_undeliverable(error: str | None) -> bool:
+    """WhatsApp error 131026: the number is not on WhatsApp (or it blocked the business, or the app is too
+    old)."""
+    return bool(error) and str(error).startswith("undeliverable")
+
+
+async def mark_on_whatsapp(
+    session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid.UUID, phone: str, value: bool
+) -> None:
+    """Record whether WhatsApp reaches this mobile. Callers never pass a demo-routed (test phone) target."""
+    contact = (
+        await session.execute(
+            select(Contact).where(
+                Contact.tenant_id == tenant_id,
+                Contact.lead_id == lead_id,
+                Contact.type == ContactType.MOBILE.value,
+                Contact.value == phone,
+            )
+        )
+    ).scalar_one_or_none()
+    if contact is not None and contact.on_whatsapp is not value:
+        contact.on_whatsapp = value
+        if not value:
+            logger.info("lead %s: mobile %s is not reachable on WhatsApp", lead_id, mask(phone))
 
 
 async def get_whatsapp_connection(session: AsyncSession, tenant_id: uuid.UUID) -> ChannelConnection | None:
@@ -628,7 +670,11 @@ async def send_message_in(
     else:
         target = await primary_mobile(session, lead.tenant_id, lead.id)
         if target is None:
-            return await _finish(session, message, MessageStatus.FAILED, "no_mobile")
+            # every mobile we know was reported undeliverable → the owner should call instead
+            error = (
+                "not_on_whatsapp" if await has_any_mobile(session, lead.tenant_id, lead.id) else "no_mobile"
+            )
+            return await _finish(session, message, MessageStatus.FAILED, error)
 
     conv = await _conversation(session, lead)
     if message.conversation_id is None:
@@ -681,6 +727,8 @@ async def send_message_in(
 
     if not result.ok:
         error = result.error or "provider_error"
+        if is_undeliverable(error) and not settings.demo_mode:
+            await mark_on_whatsapp(session, lead.tenant_id, lead.id, target, False)
         if error.startswith("invalid_token"):
             connection = await get_whatsapp_connection(session, message.tenant_id)
             if connection is not None:
@@ -941,14 +989,28 @@ async def apply_status(session: AsyncSession, account_ref: str, update_: StatusU
         if current_rank >= STATUS_RANK[MessageStatus.DELIVERED.value]:
             return False  # a failure report after delivery is noise
         message.status, message.error = new, update_.error or "failed"
+        if is_undeliverable(message.error):
+            await _record_reachability(session, message, False)
     else:
         new_rank = STATUS_RANK.get(new)
         if new_rank is None or new_rank <= current_rank:
             return False  # never downgrade (read → delivered arrives out of order)
         message.status = new
         message.sent_at = message.sent_at or update_.timestamp
+        if new_rank >= STATUS_RANK[MessageStatus.DELIVERED.value]:
+            await _record_reachability(session, message, True)
     await session.flush()
     return True
+
+
+async def _record_reachability(session: AsyncSession, message: Message, reachable: bool) -> None:
+    """on_whatsapp for the mobile this message went to. Demo-routed messages went to the test phone:
+    skipped."""
+    if message.redirected_to:
+        return
+    phone = await primary_mobile(session, message.tenant_id, message.lead_id)
+    if phone is not None:
+        await mark_on_whatsapp(session, message.tenant_id, message.lead_id, phone, reachable)
 
 
 # ---------------------------------------------------------------------------------------------- sweeper

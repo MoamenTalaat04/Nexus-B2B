@@ -139,6 +139,33 @@ async def ensure_default_search_sources(session: AsyncSession) -> list[SearchSou
     return await ensure_default_search_sources(session)
 
 
+WEB_SEARCH_TYPES = ("google_search", "facebook", "instagram")
+
+
+async def web_search_credentials(session: AsyncSession) -> tuple[str, str, str] | None:
+    """(api_key, base_url, extra_config) of the Google web search (Serper / CSE) set in Super Admin → Search
+    sources, used by find-phones even when the source is not active for lead discovery. None without a key."""
+    rows = (
+        (
+            await session.execute(
+                select(SearchSourceConfig)
+                .where(SearchSourceConfig.source_type.in_(WEB_SEARCH_TYPES))
+                .order_by(SearchSourceConfig.priority)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        try:
+            api_key = decrypt_search_key(row.encrypted_api_key)
+        except CryptoError:
+            continue
+        if api_key:
+            return api_key, row.base_url, row.extra_config
+    return None
+
+
 async def build_live_search_source() -> SearchSource:
     """Build a CompositeSearchSource from active DB search sources in priority order."""
     try:

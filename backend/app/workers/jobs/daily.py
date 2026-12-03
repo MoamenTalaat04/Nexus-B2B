@@ -1,9 +1,9 @@
 """job_daily_cycle (CONTRACTS section 10, P2-2): cron 09:00 Africa/Cairo.
 
 For every tenant with agent_enabled and onboarding_completed whose working_days include today (Cairo), enqueue
-job_run_sourcing(tenant_id, daily_new_leads_target). The arq _job_id makes it one run per tenant per day even
-if the cron fires twice. Scoring, enrichment and outreach follow by chaining and by the 5-minute outreach
-tick.
+job_run_sourcing(tenant_id, daily_new_leads_target) and job_find_missing_phones(tenant_id) (older leads still
+without a mobile number). The arq _job_id makes each one run per tenant per day even if the cron fires twice.
+Scoring, enrichment and outreach follow by chaining and by the 5-minute outreach tick.
 """
 
 import logging
@@ -56,6 +56,16 @@ async def job_daily_cycle(ctx: dict[str, Any]) -> dict[str, Any]:
             enqueued += 1
         except Exception:  # one tenant must not stop the others
             logger.exception("daily cycle: could not enqueue sourcing for tenant %s", tenant_id)
+        try:
+            await enqueue(
+                "job_find_missing_phones",
+                tenant_id=tenant_id,
+                use_places=True,
+                trigger="schedule",
+                _job_id=f"daily-phones:{tenant_id}:{day}",
+            )
+        except Exception:
+            logger.exception("daily cycle: could not enqueue find-phones for tenant %s", tenant_id)
     logger.info("daily cycle %s: %d/%d tenants enqueued", day, enqueued, len(tenants))
     return {"day": day, "tenants": len(tenants), "enqueued": enqueued}
 
