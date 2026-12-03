@@ -9,16 +9,19 @@ from typing import Literal
 
 import openpyxl
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from openpyxl.styles import Font
 from pydantic import BaseModel, Field
 
 from app.core.errors import AppError, NotFoundError
+from app.core.refcodes import new_ref_code
 from app.core.security import CurrentUser
 from app.mock_api.helpers import (
     get_mock_current_user,
+    get_tenant_settings,
     is_allowed_transition,
     is_eg_mobile,
+    mock_wa_link,
     normalize_ar,
     normalize_eg_phone,
     paginate,
@@ -120,6 +123,7 @@ class LeadMessageOut(BaseModel):
     redirected_to: str | None
     sent_at: datetime | None
     created_at: datetime
+    wa_link: str | None = None  # assisted messages waiting to be sent: opens the owner's own WhatsApp
 
 
 class LeadDetailOut(BaseModel):
@@ -173,6 +177,16 @@ class ContactCreateIn(BaseModel):
     value: str = Field(min_length=1, max_length=255)
 
 
+class LeadCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=300)
+    category: str | None = Field(default=None, max_length=200)
+    address: str | None = Field(default=None, max_length=500)
+    city: str | None = Field(default=None, max_length=120)
+    governorate: str | None = Field(default=None, max_length=120)
+    website: str | None = Field(default=None, max_length=500)
+    phone: str = Field(min_length=1, max_length=40)
+
+
 class ManualMessageIn(BaseModel):
     body: str = Field(min_length=1, max_length=1000)
 
@@ -195,7 +209,7 @@ def _filter_leads(
     sourcing_run_id: uuid.UUID | None = None,
     sort: str = "score",
 ) -> list[MockLead]:
-    rows = [lead for lead in store.leads.values() if lead.tenant_id == tenant_id]
+    rows = [lead for lead in store.leads.values() if lead.tenant_id == tenant_id and lead.deleted_at is None]
 
     if status:
         status_set: set[str] = set()
@@ -261,7 +275,7 @@ def _to_list_item(store: MockStore, r: MockLead) -> LeadListItemOut:
 
 def _get_tenant_lead(store: MockStore, tenant_id: uuid.UUID, lead_id: uuid.UUID) -> MockLead:
     lead = store.leads.get(lead_id)
-    if lead is None or lead.tenant_id != tenant_id:
+    if lead is None or lead.tenant_id != tenant_id or lead.deleted_at is not None:
         raise NotFoundError("lead")
     return lead
 
@@ -293,10 +307,80 @@ async def list_leads(
     return LeadListOut(items=[_to_list_item(store, r) for r in paged], total=total)
 
 
+def _blank(value: str | None) -> str | None:
+    return (value or "").strip() or None
+
+
+@router.post("", response_model=LeadListItemOut, status_code=201)
+async def create_lead(
+    body: LeadCreateIn, current_user: CurrentUser = Depends(get_mock_current_user)
+) -> LeadListItemOut:
+    """Mirror of the real POST /leads: a manual lead with a required mobile, deduped by that mobile."""
+    store = get_store()
+    name = body.name.strip()
+    if not name:
+        raise AppError("invalid_name", "Name must not be blank.", 422)
+    governorate = _blank(body.governorate)
+    mobile = normalize_eg_phone(body.phone.strip())
+    if not mobile:
+        raise AppError("invalid_phone", "This is not a valid Egyptian phone number.", 422)
+    if not is_eg_mobile(mobile):
+        raise AppError("not_a_mobile", "This number is a landline, not a mobile number.", 422)
+    key = f"mobile:{mobile}"
+    tenant_leads = [lead for lead in store.leads.values() if lead.tenant_id == current_user.tenant_id]
+    mobiles = {c.value for c in store.contacts.values() if c.tenant_id == current_user.tenant_id}
+    if any(lead.dedupe_key == key for lead in tenant_leads) or mobile in mobiles:
+        raise AppError("duplicate_lead", "This business is already a lead.", 409)
+
+    lead = MockLead(
+        id=uuid.uuid4(),
+        tenant_id=current_user.tenant_id,
+        name=name,
+        source="manual",
+        category=_blank(body.category),
+        address=_blank(body.address),
+        city=_blank(body.city),
+        governorate=governorate,
+        website=_blank(body.website),
+        ref_code=new_ref_code(),
+        dedupe_key=key,
+    )
+    store.leads[lead.id] = lead
+    contact = MockContact(
+        id=uuid.uuid4(),
+        tenant_id=current_user.tenant_id,
+        lead_id=lead.id,
+        type=ContactType.MOBILE.value,
+        value=mobile,
+        source="manual",
+        is_primary=True,
+        confidence=1.0,
+    )
+    store.contacts[contact.id] = contact
+    return _to_list_item(store, lead)
+
+
+@router.delete("/{lead_id}", status_code=204, response_class=Response)
+async def delete_lead(
+    lead_id: uuid.UUID, current_user: CurrentUser = Depends(get_mock_current_user)
+) -> Response:
+    """Mirror of the real DELETE /leads/{id}: hides the lead and pauses its agent."""
+    store = get_store()
+    lead = _get_tenant_lead(store, current_user.tenant_id, lead_id)
+    lead.deleted_at = datetime.now(UTC)
+    lead.agent_paused = True
+    lead.next_action_at = None
+    return Response(status_code=204)
+
+
 @router.get("/stats", response_model=LeadsStatsOut)
 async def leads_stats(current_user: CurrentUser = Depends(get_mock_current_user)) -> LeadsStatsOut:
     store = get_store()
-    rows = [lead for lead in store.leads.values() if lead.tenant_id == current_user.tenant_id]
+    rows = [
+        lead
+        for lead in store.leads.values()
+        if lead.tenant_id == current_user.tenant_id and lead.deleted_at is None
+    ]
     counts: dict[str, int] = {s.value: 0 for s in LeadStatus}
     for r in rows:
         counts[r.status] = counts.get(r.status, 0) + 1
@@ -460,6 +544,13 @@ async def get_lead_detail(
                 redirected_to=m.redirected_to,
                 sent_at=m.sent_at,
                 created_at=m.created_at,
+                wa_link=(
+                    mock_wa_link(store, get_tenant_settings(store, current_user.tenant_id), lead.id, m.body)[
+                        0
+                    ]
+                    if m.status == MessageStatus.AWAITING_MANUAL_SEND.value
+                    else None
+                ),
             )
             for m in messages
         ],
@@ -684,34 +775,67 @@ async def send_manual_message(
     if lead.status == LeadStatus.OPTED_OUT.value:
         raise AppError("lead_opted_out", "This lead opted out and cannot receive messages.", status_code=409)
 
+    text = body.body.strip()
     conv = next((c for c in store.conversations.values() if c.lead_id == lead.id), None)
     if conv is None or conv.window_expires_at is None or conv.window_expires_at <= now:
-        raise AppError(
-            "window_closed",
-            "The 24h WhatsApp customer-service window is closed. Send an approved template instead.",
-            status_code=409,
+        # Outside the 24h window: an assisted message the owner sends from their own WhatsApp.
+        link, link_error = mock_wa_link(
+            store, get_tenant_settings(store, current_user.tenant_id), lead.id, text
         )
-
-    msg = MockMessage(
-        id=uuid.uuid4(),
-        tenant_id=current_user.tenant_id,
-        conversation_id=conv.id,
-        lead_id=lead.id,
-        direction=MessageDirection.OUTBOUND.value,
-        channel=ChannelType.WHATSAPP.value,
-        author=MessageAuthor.HUMAN.value,
-        kind=MessageKind.TEXT.value,
-        purpose=OutreachPurpose.REPLY.value,
-        body=body.body.strip(),
-        status=MessageStatus.SENT.value,
-        provider_message_id=f"wamid.mock.manual.{uuid.uuid4().hex[:10]}",
-        sent_at=now,
-        created_at=now,
-    )
-    store.messages[msg.id] = msg
-    lead.last_outbound_at = now
-    if lead.first_contacted_at is None:
-        lead.first_contacted_at = now
+        if link is None:
+            raise AppError(
+                link_error or "no_mobile",
+                "Add a test phone to the demo whitelist in Settings first."
+                if link_error == "demo_whitelist_empty"
+                else "This lead has no primary mobile number to message.",
+                status_code=409,
+            )
+        mobile = next(
+            (
+                c.value
+                for c in store.contacts.values()
+                if c.lead_id == lead.id and c.type == ContactType.MOBILE.value
+            ),
+            "",
+        )
+        conv = conv or ensure_conversation(store, current_user.tenant_id, lead, mobile)
+        msg = MockMessage(
+            id=uuid.uuid4(),
+            tenant_id=current_user.tenant_id,
+            conversation_id=conv.id,
+            lead_id=lead.id,
+            direction=MessageDirection.OUTBOUND.value,
+            channel=ChannelType.WHATSAPP.value,
+            author=MessageAuthor.HUMAN.value,
+            kind=MessageKind.ASSISTED.value,
+            purpose=OutreachPurpose.REPLY.value,
+            body=text,
+            status=MessageStatus.AWAITING_MANUAL_SEND.value,
+            created_at=now,
+        )
+        store.messages[msg.id] = msg
+    else:
+        link = None
+        msg = MockMessage(
+            id=uuid.uuid4(),
+            tenant_id=current_user.tenant_id,
+            conversation_id=conv.id,
+            lead_id=lead.id,
+            direction=MessageDirection.OUTBOUND.value,
+            channel=ChannelType.WHATSAPP.value,
+            author=MessageAuthor.HUMAN.value,
+            kind=MessageKind.TEXT.value,
+            purpose=OutreachPurpose.REPLY.value,
+            body=text,
+            status=MessageStatus.SENT.value,
+            provider_message_id=f"wamid.mock.manual.{uuid.uuid4().hex[:10]}",
+            sent_at=now,
+            created_at=now,
+        )
+        store.messages[msg.id] = msg
+        lead.last_outbound_at = now
+        if lead.first_contacted_at is None:
+            lead.first_contacted_at = now
 
     return LeadMessageOut(
         id=msg.id,
@@ -725,6 +849,7 @@ async def send_manual_message(
         redirected_to=msg.redirected_to,
         sent_at=msg.sent_at,
         created_at=msg.created_at,
+        wa_link=link,
     )
 
 

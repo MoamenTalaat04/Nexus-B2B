@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
+  Check,
   ExternalLink,
   Globe,
   History,
@@ -17,6 +19,7 @@ import {
   Send,
   Star,
   StickyNote,
+  Trash2,
   Trophy,
   X,
   XCircle,
@@ -27,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { CUSTOMER_ROUTES } from "@/config/routes";
 import { ApiError, api } from "@/lib/api";
 import type {
   LeadContactOut,
@@ -37,8 +41,10 @@ import type {
 } from "@/lib/leads-types";
 import { ContactTypeValues, LeadStatusValues, type ContactType, type LeadStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { DELETE_LEAD_BUTTON_CLASS, DeleteLeadDialog } from "./delete-lead-dialog";
 
 export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
+  const router = useRouter();
   const [lead, setLead] = useState<LeadDetailOut | null>(null);
   const [windowOpen, setWindowOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -60,6 +66,7 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   // Manual message
   const [msgBody, setMsgBody] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
+  const [markingSentId, setMarkingSentId] = useState<string | null>(null);
 
   const [simText, setSimText] = useState("");
   const [simulating, setSimulating] = useState(false);
@@ -71,6 +78,9 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   const [dealValue, setDealValue] = useState("");
   const [dealReason, setDealReason] = useState("");
   const [savingOutcome, setSavingOutcome] = useState(false);
+
+  // Delete (hides the lead; its history is kept)
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const loadLead = useCallback(async () => {
     try {
@@ -178,7 +188,12 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
     e.preventDefault();
     if (!lead || !msgBody.trim()) return;
     setError(null);
+    setMessage(null);
     setSendingMsg(true);
+    // Outside the 24h window the message is sent from the owner's own WhatsApp. Open the tab now, while the
+    // click still counts as a user action (browsers block pop-ups opened after an await).
+    const whatsappTab = windowOpen ? null : window.open("", "_blank");
+    if (whatsappTab) whatsappTab.opener = null;
     try {
       const created = await api.post<LeadMessageOut>(
         `/leads/${lead.id}/messages`,
@@ -189,11 +204,37 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
         prev ? { ...prev, messages: [...(prev.messages ?? []), created] } : prev,
       );
       setMsgBody("");
-      setMessage("Message queued.");
+      if (created.wa_link) {
+        if (whatsappTab) {
+          whatsappTab.location.href = created.wa_link;
+          setMessage('WhatsApp opened with your message. Press Send there, then click "I sent it".');
+        } else {
+          setMessage('Click "Open in WhatsApp" on the message, press Send there, then click "I sent it".');
+        }
+      } else {
+        whatsappTab?.close();
+        setMessage("Message queued.");
+      }
     } catch (err) {
+      whatsappTab?.close();
       setError(err instanceof ApiError ? err.message : "Could not send message.");
     } finally {
       setSendingMsg(false);
+    }
+  }
+
+  async function handleMarkSent(messageId: string) {
+    setError(null);
+    setMessage(null);
+    setMarkingSentId(messageId);
+    try {
+      await api.post(`/outreach/messages/${messageId}/mark-sent`, {}, { suppressUnauthorizedRedirect: true });
+      setMessage("Marked as sent.");
+      await loadLead();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not mark the message as sent.");
+    } finally {
+      setMarkingSentId(null);
     }
   }
 
@@ -421,6 +462,16 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
           >
             <XCircle className="mr-1.5 size-3.5" />
             Mark Lost
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setDeleteOpen(true)}
+            className={DELETE_LEAD_BUTTON_CLASS}
+          >
+            <Trash2 className="mr-1.5 size-3.5" />
+            Delete Lead
           </Button>
         </div>
       </div>
@@ -686,7 +737,7 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                           <span className="font-semibold capitalize">
                             {m.author} · {m.direction}
                           </span>
-                          <span className="capitalize">{m.status}</span>
+                          <span className="capitalize">{m.status.replace(/_/g, " ")}</span>
                         </div>
                         <AutoDirText as="p" className="whitespace-pre-wrap leading-relaxed">
                           {m.body}
@@ -694,6 +745,35 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                         <p className="mt-1 text-[10px] text-muted-foreground">
                           {new Date(m.sent_at ?? m.created_at).toLocaleString()}
                         </p>
+                        {m.status === "awaiting_manual_send" && (
+                          <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                            {m.wa_link && (
+                              <a
+                                href={m.wa_link}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex h-6 items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                              >
+                                <ExternalLink className="size-3" />
+                                Open in WhatsApp
+                              </a>
+                            )}
+                            <Button
+                              type="button"
+                              size="xs"
+                              disabled={markingSentId === m.id}
+                              onClick={() => void handleMarkSent(m.id)}
+                              className="bg-gradient-to-r from-[#10B981] to-[#84CC16] font-semibold text-[#0A140C]"
+                            >
+                              {markingSentId === m.id ? (
+                                <Loader2 className="mr-1 size-3 animate-spin" />
+                              ) : (
+                                <Check className="mr-1 size-3" />
+                              )}
+                              I sent it
+                            </Button>
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -704,20 +784,26 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                 <textarea
                   rows={2}
                   dir="auto"
-                  disabled={!windowOpen || sendingMsg}
+                  disabled={sendingMsg || lead.status === "opted_out"}
                   placeholder={
-                    windowOpen
-                      ? "Write a manual WhatsApp reply..."
-                      : "Manual free-text replies are available only within 24h after an inbound reply."
+                    lead.status === "opted_out"
+                      ? "This lead opted out and cannot be messaged."
+                      : windowOpen
+                        ? "Write a manual WhatsApp reply..."
+                        : "Write any message. The 24h window is closed, so you will send it from your own WhatsApp."
                   }
                   value={msgBody}
                   onChange={(e) => setMsgBody(e.target.value)}
                   className="w-full rounded-lg border border-input bg-surface/70 px-3 py-2 text-xs disabled:opacity-60 dark:border-[#223D27] dark:bg-[#0A140C]"
                 />
                 <div className="flex justify-end">
-                  <Button type="submit" size="sm" disabled={!windowOpen || sendingMsg || !msgBody.trim()}>
-                    <Send className="mr-1.5 size-3.5" />
-                    {sendingMsg ? "Sending..." : "Send Reply"}
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={sendingMsg || !msgBody.trim() || lead.status === "opted_out"}
+                  >
+                    {windowOpen ? <Send className="mr-1.5 size-3.5" /> : <ExternalLink className="mr-1.5 size-3.5" />}
+                    {sendingMsg ? "Sending..." : windowOpen ? "Send Reply" : "Open in my WhatsApp"}
                   </Button>
                 </div>
               </form>
@@ -869,6 +955,13 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
             </div>
           </div>
         </div>
+      )}
+      {deleteOpen && (
+        <DeleteLeadDialog
+          lead={lead}
+          onClose={() => setDeleteOpen(false)}
+          onDeleted={() => router.push(CUSTOMER_ROUTES.leads)}
+        />
       )}
     </div>
   );

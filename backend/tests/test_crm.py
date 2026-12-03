@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
+from app.core.tenancy import get_settings_for
 from app.models.leads import Contact, Lead, LeadOutcome, LeadStatusHistory
 from app.models.messaging import Conversation, Message
 from app.models.tenants import Tenant, User
@@ -245,29 +246,23 @@ async def test_contacts_normalize_and_unblock_no_contact_leads(
     assert email.json()["value"] == "shop@example.com"
 
 
-async def test_manual_message_only_inside_the_window(
+async def test_manual_message_inside_the_window_goes_through_the_api(
     client: AsyncClient, session: AsyncSession, owners: tuple[User, User], no_queue: list[str]
 ) -> None:
     a, _ = owners
     lead = await make_lead(session, a, status="replied")
     url = f"/api/v1/leads/{lead.id}/messages"
-
-    closed = await client.post(url, json={"body": "أهلاً"}, headers=auth(a))
-    assert closed.status_code == 409 and closed.json()["error"]["code"] == "window_closed"
-
-    conv = Conversation(
-        tenant_id=a.tenant_id,
-        lead_id=lead.id,
-        channel="whatsapp",
-        contact_value="+201012345678",
-        window_expires_at=datetime.now(UTC) - timedelta(minutes=1),
+    session.add(
+        Conversation(
+            tenant_id=a.tenant_id,
+            lead_id=lead.id,
+            channel="whatsapp",
+            contact_value="+201012345678",
+            window_expires_at=datetime.now(UTC) + timedelta(hours=5),
+        )
     )
-    session.add(conv)
     await session.flush()
-    assert (await client.post(url, json={"body": "أهلاً"}, headers=auth(a))).status_code == 409
 
-    conv.window_expires_at = datetime.now(UTC) + timedelta(hours=5)
-    await session.flush()
     sent = await client.post(url, json={"body": "  الأسعار في الكتالوج  "}, headers=auth(a))
     assert sent.status_code == 201, sent.text
     body = sent.json()
@@ -278,6 +273,7 @@ async def test_manual_message_only_inside_the_window(
         "queued",
     )
     assert body["body"] == "الأسعار في الكتالوج"
+    assert body["wa_link"] is None
     assert no_queue == [body["id"]]
 
     lead.status = "opted_out"
@@ -285,6 +281,80 @@ async def test_manual_message_only_inside_the_window(
     refused = await client.post(url, json={"body": "تاني"}, headers=auth(a))
     assert refused.status_code == 409 and refused.json()["error"]["code"] == "opted_out"
     assert len(no_queue) == 1
+
+
+async def test_manual_message_outside_the_window_is_assisted(
+    client: AsyncClient, session: AsyncSession, owners: tuple[User, User], no_queue: list[str]
+) -> None:
+    a, _ = owners
+    lead = await make_lead(session, a, status="contacted")
+    session.add(
+        Contact(
+            tenant_id=a.tenant_id,
+            lead_id=lead.id,
+            type="mobile",
+            value="+201012345678",
+            source="manual",
+            is_primary=True,
+        )
+    )
+    await session.flush()
+    url = f"/api/v1/leads/{lead.id}/messages"
+
+    # Demo mode (the default) with an empty whitelist: no safe phone to open, so nothing is stored.
+    no_phone = await client.post(url, json={"body": "أهلاً"}, headers=auth(a))
+    assert no_phone.status_code == 409 and no_phone.json()["error"]["code"] == "demo_whitelist_empty"
+
+    tenant_settings = await get_settings_for(session, a.tenant_id)
+    tenant_settings.demo_whitelist = ["+201000009901"]
+    await session.flush()
+    resp = await client.post(url, json={"body": " أهلاً، عندنا تشكيلة جديدة "}, headers=auth(a))
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert (body["author"], body["kind"], body["purpose"], body["status"]) == (
+        "human",
+        "assisted",
+        "reply",
+        "awaiting_manual_send",
+    )
+    # Demo routing: the link opens the whitelisted test phone, never the lead's real number.
+    assert body["wa_link"].startswith("https://wa.me/201000009901?text=")
+    assert "201012345678" not in body["wa_link"]
+    assert no_queue == []  # assisted messages are never enqueued
+
+    detail = (await client.get(f"/api/v1/leads/{lead.id}", headers=auth(a))).json()
+    assert [(m["id"], m["wa_link"]) for m in detail["messages"]] == [(body["id"], body["wa_link"])]
+
+    sent = await client.post(f"/api/v1/outreach/messages/{body['id']}/mark-sent", json={}, headers=auth(a))
+    assert sent.status_code == 200 and sent.json()["status"] == "sent"
+    detail = (await client.get(f"/api/v1/leads/{lead.id}", headers=auth(a))).json()
+    assert [(m["status"], m["wa_link"]) for m in detail["messages"]] == [("sent", None)]
+
+    # Live mode opens the lead's own primary mobile.
+    tenant_settings.demo_mode = False
+    await session.flush()
+    live = await client.post(url, json={"body": "متابعة"}, headers=auth(a))
+    assert live.json()["wa_link"].startswith("https://wa.me/201012345678?text=")
+
+    lead.status = "opted_out"
+    await session.flush()
+    refused = await client.post(url, json={"body": "تاني"}, headers=auth(a))
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "opted_out"
+
+
+async def test_manual_message_needs_a_mobile_outside_demo_mode(
+    client: AsyncClient, session: AsyncSession, owners: tuple[User, User], no_queue: list[str]
+) -> None:
+    a, b = owners
+    lead = await make_lead(session, a)
+    (await get_settings_for(session, a.tenant_id)).demo_mode = False
+    await session.flush()
+    resp = await client.post(f"/api/v1/leads/{lead.id}/messages", json={"body": "أهلاً"}, headers=auth(a))
+    assert resp.status_code == 409 and resp.json()["error"]["code"] == "no_mobile"
+    other = await client.post(f"/api/v1/leads/{lead.id}/messages", json={"body": "أهلاً"}, headers=auth(b))
+    assert other.status_code == 404
+    count = await session.scalar(select(func.count()).select_from(Message).where(Message.lead_id == lead.id))
+    assert count == 0
 
 
 async def test_export_xlsx_with_arabic_and_filters(

@@ -252,10 +252,14 @@ def test_crm_and_reply_simulation(mock_client: TestClient) -> None:
     note = mock_client.post(f"/api/v1/leads/{lead_id}/notes", json={"body": "عميل مهم في الزمالك"})
     assert note.status_code == 201
 
-    # No open 24h window yet -> 409 window_closed
+    # No open 24h window yet -> an assisted message with a demo-routed wa.me link
     closed = mock_client.post(f"/api/v1/leads/{lead_id}/messages", json={"body": "مرحبا"})
-    assert closed.status_code == 409
-    assert closed.json()["error"]["code"] == "window_closed"
+    assert closed.status_code == 201
+    assert (closed.json()["kind"], closed.json()["status"]) == ("assisted", "awaiting_manual_send")
+    assert closed.json()["wa_link"].startswith("https://wa.me/201000009901?text=")
+    detail = mock_client.get(f"/api/v1/leads/{lead_id}").json()
+    waiting = [m for m in detail["messages"] if m["id"] == closed.json()["id"]]
+    assert waiting[0]["wa_link"] == closed.json()["wa_link"]
 
     # Simulate inbound reply -> opens 24h window + classifies + escalates
     sim = mock_client.post(
@@ -269,6 +273,7 @@ def test_crm_and_reply_simulation(mock_client: TestClient) -> None:
     # Now manual message inside 24h window succeeds
     open_msg = mock_client.post(f"/api/v1/leads/{lead_id}/messages", json={"body": "تم إرسال الكتالوج"})
     assert open_msg.status_code == 201
+    assert (open_msg.json()["kind"], open_msg.json()["wa_link"]) == ("text", None)
 
     # Record won outcome
     outcome = mock_client.post(
@@ -311,3 +316,60 @@ def test_notifications_dashboard_reports_and_reset(mock_client: TestClient) -> N
     reset = mock_client.post("/api/v1/mock/reset")
     assert reset.status_code == 200
     assert mock_client.get("/api/v1/insights").json()["active"]["version"] == 2
+
+
+def test_leads_create_and_delete(mock_client: TestClient) -> None:
+    _login(mock_client)
+    before = mock_client.get("/api/v1/leads/stats").json()["total"]
+
+    created = mock_client.post(
+        "/api/v1/leads", json={"name": "Manual Mock Shop", "governorate": "Cairo", "phone": "01077777777"}
+    )
+    assert created.status_code == 201, created.text
+    lead_id = created.json()["id"]
+    assert created.json()["has_mobile"] is True
+    assert mock_client.get("/api/v1/leads/stats").json()["total"] == before + 1
+    dup = mock_client.post("/api/v1/leads", json={"name": "Other", "phone": "+201077777777"})
+    assert dup.status_code == 409
+    no_phone = mock_client.post("/api/v1/leads", json={"name": "No Phone Shop"})
+    assert no_phone.status_code == 422
+    landline = mock_client.post("/api/v1/leads", json={"name": "Office", "phone": "02 3333 4444"})
+    assert landline.status_code == 422 and landline.json()["error"]["code"] == "not_a_mobile"
+
+    assert mock_client.delete(f"/api/v1/leads/{lead_id}").status_code == 204
+    assert mock_client.get(f"/api/v1/leads/{lead_id}").status_code == 404
+    assert mock_client.delete(f"/api/v1/leads/{lead_id}").status_code == 404
+    assert mock_client.get("/api/v1/leads/stats").json()["total"] == before
+
+    # The other tenant cannot see or delete this tenant's leads.
+    mine = mock_client.get("/api/v1/leads").json()["items"][0]["id"]
+    _login(mock_client, "medtech@example.com", "MedTech123!")
+    assert mock_client.delete(f"/api/v1/leads/{mine}").status_code == 404
+
+
+def test_finishing_onboarding_builds_the_icp_and_starts_sourcing(mock_client: TestClient) -> None:
+    reg = mock_client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "setup@example.com",
+            "password": "Password123!",
+            "full_name": "Setup Owner",
+            "company_name": "Setup Co",
+        },
+    )
+    assert reg.status_code == 201
+    assert mock_client.get("/api/v1/icp/active").json() is None
+
+    done = mock_client.put(
+        "/api/v1/settings",
+        json={
+            "company_name": "Setup Co",
+            "products": [{"name": "Kids pyjamas"}],
+            "target_regions": [{"governorate": "Cairo"}],
+            "onboarding_completed": True,
+        },
+    )
+    assert done.status_code == 200, done.text
+    assert mock_client.get("/api/v1/icp/active").json()["version"] == 1
+    runs = mock_client.get("/api/v1/runs").json()["items"]
+    assert {(r["kind"], r["trigger"]) for r in runs} >= {("icp_build", "chained"), ("sourcing", "chained")}

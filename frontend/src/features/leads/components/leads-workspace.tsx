@@ -9,9 +9,10 @@ import {
   Loader2,
   MapPin,
   Phone,
-  Play,
+  Plus,
   Search,
   Star,
+  Trash2,
   X,
 } from "lucide-react";
 import { AutoDirText } from "@/components/shared/auto-dir-text";
@@ -29,6 +30,8 @@ import type {
   RunOut,
 } from "@/lib/leads-types";
 import { LeadStatusValues } from "@/lib/types";
+import { AddLeadDialog } from "./add-lead-dialog";
+import { DELETE_LEAD_BUTTON_CLASS, DeleteLeadDialog } from "./delete-lead-dialog";
 
 export function LeadsWorkspace() {
   const [leads, setLeads] = useState<LeadSummaryOut[]>([]);
@@ -50,6 +53,9 @@ export function LeadsWorkspace() {
 
   const [drawerLead, setDrawerLead] = useState<LeadDetailOut | null>(null);
   const [drawerLoading, setDrawerLoading] = useState(false);
+
+  const [addOpen, setAddOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   const buildParams = useCallback(() => {
     const params = new URLSearchParams();
@@ -85,7 +91,7 @@ export function LeadsWorkspace() {
     void Promise.resolve().then(() => loadData());
   }, [loadData]);
 
-  async function handleRunAgentNow(mode: "live" | "sandbox") {
+  async function handleRunAgentNow() {
     setError(null);
     setMessage(null);
     setRunning(true);
@@ -93,7 +99,7 @@ export function LeadsWorkspace() {
     try {
       const { run_id } = await api.post<{ run_id: string }>(
         "/runs/sourcing",
-        { mode },
+        { mode: "live" },
         { suppressUnauthorizedRedirect: true },
       );
       setActiveRunId(run_id);
@@ -104,11 +110,7 @@ export function LeadsWorkspace() {
         setActiveRunStatus(run.status);
         if (run.status === "succeeded") {
           await loadData();
-          setMessage(
-            mode === "sandbox"
-              ? "Sandbox run completed with ICP-matched synthetic leads & whitelist phones!"
-              : "Live discovery & scoring run completed!",
-          );
+          setMessage("Live discovery & scoring run completed!");
           return;
         }
         if (run.status === "failed" || run.status === "cancelled") {
@@ -138,6 +140,22 @@ export function LeadsWorkspace() {
     }
   }
 
+  async function handleLeadCreated(created: LeadSummaryOut) {
+    setAddOpen(false);
+    setError(null);
+    setMessage(`Lead "${created.name}" added.`);
+    await loadData();
+  }
+
+  async function handleLeadDeleted() {
+    const name = drawerLead?.name ?? "Lead";
+    setDeleteOpen(false);
+    setDrawerLead(null);
+    setError(null);
+    setMessage(`Lead "${name}" deleted.`);
+    await loadData();
+  }
+
   function handleExportExcel() {
     const params = buildParams();
     window.location.href = `/api/v1/leads/export.xlsx?${params.toString()}`;
@@ -154,32 +172,18 @@ export function LeadsWorkspace() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" onClick={() => setAddOpen(true)}>
+            <Plus className="mr-1.5 size-4" />
+            Add Lead
+          </Button>
           <Button type="button" variant="outline" onClick={handleExportExcel}>
             <Download className="mr-1.5 size-4" />
             Export Excel
           </Button>
           <Button
             type="button"
-            variant="outline"
             disabled={running}
-            onClick={() => void handleRunAgentNow("sandbox")}
-          >
-            {running ? (
-              <>
-                <Loader2 className="mr-1.5 size-4 animate-spin" />
-                Running ({activeRunStatus ?? "queued"})...
-              </>
-            ) : (
-              <>
-                <Play className="mr-1.5 size-4" />
-                Run Sandbox (Whitelist)
-              </>
-            )}
-          </Button>
-          <Button
-            type="button"
-            disabled={running}
-            onClick={() => void handleRunAgentNow("live")}
+            onClick={() => void handleRunAgentNow()}
             className="bg-gradient-to-r from-[#10B981] to-[#84CC16] font-bold text-[#0A140C]"
           >
             {running ? (
@@ -321,7 +325,8 @@ export function LeadsWorkspace() {
               ) : leads.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-xs text-muted-foreground">
-                    No leads match your filters yet. Click <strong>Run agent now</strong> to discover prospects.
+                    No leads match your filters yet. Click <strong>Add Lead</strong> or <strong>Run Live Search</strong>{" "}
+                    to get prospects.
                   </td>
                 </tr>
               ) : (
@@ -411,6 +416,16 @@ export function LeadsWorkspace() {
                       <Badge>Score: {drawerLead.score}/10</Badge>
                     )}
                     <Badge variant="secondary">#{drawerLead.ref_code}</Badge>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setDeleteOpen(true)}
+                      className={`ml-auto ${DELETE_LEAD_BUTTON_CLASS}`}
+                    >
+                      <Trash2 className="mr-1.5 size-3.5" />
+                      Delete Lead
+                    </Button>
                   </div>
 
                   {drawerLead.address && (
@@ -482,6 +497,14 @@ export function LeadsWorkspace() {
             )}
           </div>
         </div>
+      )}
+      {addOpen && <AddLeadDialog onClose={() => setAddOpen(false)} onCreated={handleLeadCreated} />}
+      {deleteOpen && drawerLead && (
+        <DeleteLeadDialog
+          lead={drawerLead}
+          onClose={() => setDeleteOpen(false)}
+          onDeleted={handleLeadDeleted}
+        />
       )}
     </div>
   );

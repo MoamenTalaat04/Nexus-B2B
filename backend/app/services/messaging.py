@@ -384,6 +384,22 @@ def build_wa_link(phone_e164: str, text: str) -> str:
     return f"https://wa.me/{digits}?text={quote(text)}"
 
 
+async def wa_link_for(
+    session: AsyncSession, settings: BusinessSettings, lead: Lead, text: str
+) -> tuple[str | None, str | None]:
+    """(wa.me link, error) for an assisted message. Demo mode opens the lead's whitelisted test phone, never
+    the real number; error is "demo_whitelist_empty" or "no_mobile" when no link can be built."""
+    if settings.demo_mode:
+        target = resolve_demo_target(settings, lead.id)
+        if target is None:
+            return None, "demo_whitelist_empty"
+    else:
+        target = await primary_mobile(session, lead.tenant_id, lead.id)
+        if target is None:
+            return None, "no_mobile"
+    return build_wa_link(target, text), None
+
+
 def assistant_link(settings: BusinessSettings, connection: Any, lead: Lead) -> str | None:
     """wa.me link to the tenant's own Cloud API number, pre-filled with "#<ref_code>" (None if none)."""
     if connection is None or getattr(connection, "status", None) != "connected":

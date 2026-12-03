@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, CheckCircle2, Loader2, Sparkles, Upload, Wand2 } from "lucide-react";
+import { ArrowRight, Check, CheckCircle2, Clock, Loader2, QrCode, Sparkles, Upload, Wand2 } from "lucide-react";
 import { Logo } from "@/components/shared/logo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -20,6 +20,7 @@ import {
 } from "@/features/settings/components/agent-behavior-controls";
 import { GeoRegionSelector } from "@/features/settings/components/geo-region-selector";
 import { ProductsEditor } from "@/features/settings/components/products-editor";
+import { WhatsAppQrLink } from "@/features/settings/components/whatsapp-qr-link";
 import { ApiError, api, apiFetch } from "@/lib/api";
 import type { ProductIn, RegionIn, SettingsOut } from "@/lib/settings-types";
 import type { AutonomyMode, FirstTouchMode } from "@/lib/types";
@@ -31,7 +32,17 @@ const STEPS = [
   { id: 3, title: "Knowledge", subtitle: "Upload catalogs, FAQs, or price lists" },
   { id: 4, title: "Regions", subtitle: "Pick target countries, states, cities, or map radius" },
   { id: 5, title: "Agent Behavior", subtitle: "Set tone, autonomy, and daily cap" },
+  { id: 6, title: "WhatsApp", subtitle: "Link your WhatsApp now or later" },
 ] as const;
+
+const LAST_STEP = STEPS.length;
+
+interface WhatsAppChannelItem {
+  channel: string;
+  status: string;
+  account_label?: string | null;
+  display_phone_number?: string | null;
+}
 
 type AiField = "description" | "ideal_customer_text";
 type AiMode = "generate" | "enhance";
@@ -117,7 +128,7 @@ export function OnboardingWizard() {
   const router = useRouter();
   const { refreshAuth } = useAuth();
 
-  // step 0 = Welcome intro screen, 1..5 = setup steps
+  // step 0 = Welcome intro screen, 1..6 = setup steps
   const [step, setStep] = useState(0);
   const [phase, setPhase] = useState<"editing" | "finalizing" | "completed">("editing");
   const [loading, setLoading] = useState(true);
@@ -144,6 +155,36 @@ export function OnboardingWizard() {
   const [dailySendCap, setDailySendCap] = useState(25);
   const [quietStart, setQuietStart] = useState("10:00");
   const [quietEnd, setQuietEnd] = useState("20:00");
+  // Step 6: the linked WhatsApp number (null = none yet) and whether the QR code is showing.
+  const [linkedWhatsApp, setLinkedWhatsApp] = useState<string | null>(null);
+  const [showQr, setShowQr] = useState(false);
+
+  const loadWhatsApp = useCallback(async () => {
+    try {
+      const res = await api.get<{ items: WhatsAppChannelItem[] }>("/channels", { suppressUnauthorizedRedirect: true });
+      const wa = res.items.find((item) => item.channel === "whatsapp" && item.status === "connected");
+      setLinkedWhatsApp(wa ? wa.display_phone_number || wa.account_label || "WhatsApp" : null);
+    } catch {
+      setLinkedWhatsApp(null);
+    }
+  }, []);
+
+  const handleWhatsAppLinked = useCallback(() => {
+    setShowQr(false);
+    void loadWhatsApp();
+  }, [loadWhatsApp]);
+
+  async function handleChangeWhatsApp() {
+    setError(null);
+    try {
+      // Unlinks the current number (and logs the QR device out) so a new phone can scan.
+      await api.delete("/channels/whatsapp");
+      setLinkedWhatsApp(null);
+      setShowQr(true);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not unlink the current number.");
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -225,7 +266,8 @@ export function OnboardingWizard() {
       } else if (step === 4) {
         await api.put("/settings", { target_regions: regions });
       }
-      setStep((prev) => Math.min(5, prev + 1));
+      if (step === LAST_STEP - 1) void loadWhatsApp();
+      setStep((prev) => Math.min(LAST_STEP, prev + 1));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save step.");
     } finally {
@@ -272,7 +314,7 @@ export function OnboardingWizard() {
     const hasRegions = regions.length > 0;
     if (targetStep === 2) return hasCompany;
     if (targetStep === 3 || targetStep === 4) return hasCompany && hasProducts;
-    if (targetStep === 5) return hasCompany && hasProducts && hasRegions;
+    if (targetStep === 5 || targetStep === 6) return hasCompany && hasProducts && hasRegions;
     return false;
   }
 
@@ -300,6 +342,7 @@ export function OnboardingWizard() {
       } else if (step === 4) {
         await api.put("/settings", { target_regions: regions });
       }
+      if (targetStep === LAST_STEP) void loadWhatsApp();
       setStep(targetStep);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save step.");
@@ -431,7 +474,8 @@ export function OnboardingWizard() {
           <div className="space-y-1.5">
             <h2 className="text-2xl font-bold text-foreground">Everything is okay!</h2>
             <p className="text-sm text-muted-foreground">
-              Your workspace is configured and ready. Redirecting you to your dashboard...
+              Your workspace is ready. The AI agent is now building your ideal customer profile and will
+              start finding your first leads automatically. Redirecting you to your dashboard...
             </p>
           </div>
           <Button
@@ -457,11 +501,11 @@ export function OnboardingWizard() {
             </div>
             <h1 className="text-3xl font-bold tracking-tight text-foreground">Welcome to NEXUS</h1>
             <p className="mx-auto max-w-lg text-sm leading-relaxed text-muted-foreground">
-              Before entering your dashboard, let&apos;s set up your business profile in 5 quick steps so your AI B2B SDR knows what you sell, who to target, and how to communicate.
+              Before entering your dashboard, let&apos;s set up your business profile in 6 quick steps so your AI B2B SDR knows what you sell, who to target, and how to communicate. When you finish, it starts finding leads for you.
             </p>
           </div>
 
-          <div className="grid gap-2.5 sm:grid-cols-5">
+          <div className="grid gap-2.5 sm:grid-cols-6">
             {STEPS.map((item) => (
               <div
                 key={item.id}
@@ -503,7 +547,7 @@ export function OnboardingWizard() {
       </div>
 
       {/* Stepper header */}
-      <ol className="grid grid-cols-5 gap-2">
+      <ol className="grid grid-cols-6 gap-2">
         {STEPS.map((item) => {
           const done = step > item.id;
           const active = step === item.id;
@@ -765,6 +809,56 @@ export function OnboardingWizard() {
             </div>
           )}
 
+          {step === 6 && (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                The AI agent talks to leads on WhatsApp. Link your number now by scanning a QR code, or skip and
+                link it later from Settings → Link your WhatsApp.
+              </p>
+              {linkedWhatsApp ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm">
+                  <span className="flex items-center gap-2 font-medium text-emerald-800 dark:text-emerald-200">
+                    <CheckCircle2 className="size-4" />
+                    Linked: <span dir="auto">{linkedWhatsApp}</span>
+                  </span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void handleChangeWhatsApp()}>
+                    Change number
+                  </Button>
+                </div>
+              ) : showQr ? (
+                <WhatsAppQrLink onLinked={handleWhatsAppLinked} />
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowQr(true)}
+                    className="flex items-start gap-3 rounded-xl border border-border/80 bg-surface/50 p-4 text-left transition-colors hover:border-primary/50 dark:border-[#223D27] dark:bg-[#0A140C]/60 dark:hover:border-lime-400/50"
+                  >
+                    <QrCode className="mt-0.5 size-5 shrink-0 text-primary dark:text-lime-400" />
+                    <span>
+                      <span className="block text-sm font-semibold text-foreground">Link now</span>
+                      <span className="block text-xs text-muted-foreground">Scan a QR code with WhatsApp on your phone.</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void finishOnboarding()}
+                    className="flex items-start gap-3 rounded-xl border border-border/80 bg-surface/50 p-4 text-left transition-colors hover:border-primary/50 disabled:opacity-60 dark:border-[#223D27] dark:bg-[#0A140C]/60 dark:hover:border-lime-400/50"
+                  >
+                    <Clock className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+                    <span>
+                      <span className="block text-sm font-semibold text-foreground">Do it later</span>
+                      <span className="block text-xs text-muted-foreground">
+                        Finish setup now. Leads are still found; link WhatsApp before the agent can message them.
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
           {error && (
             <p className="rounded-lg border border-red-500/30 bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/50 dark:text-red-200">
               {error}
@@ -784,7 +878,7 @@ export function OnboardingWizard() {
               Back
             </Button>
 
-            {step < 5 ? (
+            {step < LAST_STEP ? (
               <Button type="button" disabled={saving} onClick={() => void saveAndNext()}>
                 {saving ? "Saving..." : "Save & Continue"}
               </Button>

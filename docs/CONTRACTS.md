@@ -80,7 +80,7 @@ Intent → status mapping (used by the reply pipeline):
 | `agent_runs` | `tenant_id`, `kind` AgentRunKind, `status` AgentRunStatus, `trigger` ('manual'\|'schedule'\|'webhook'\|'chained'), `input jsonb`, `output_summary jsonb`, `error text`, `started_at`, `finished_at`, `total_input_tokens int`, `total_output_tokens int`, `total_cost_usd numeric(12,6)` | P0-2, P0-3 |
 | `agent_steps` | `tenant_id`, `run_id` FK, `seq int`, `step_type` StepType, `name text`, `input jsonb`, `output jsonb`, `model text null`, `input_tokens int`, `output_tokens int`, `cache_read_tokens int`, `cost_usd numeric(12,6)`, `latency_ms int`, `lead_id uuid null` | P0-2, P0-3 |
 | `search_queries` | `tenant_id`, `run_id`, `source text`, `query_text`, `region jsonb`, `results_count int` | P0-2, P2-1 |
-| `leads` | `tenant_id`, `source text`, `source_ref text` (e.g. place_id), `name`, `category text`, `address`, `city`, `governorate`, `lat float`, `lng float`, `website`, `domain`, `google_maps_url`, `rating float`, `reviews_count int`, `raw jsonb`, `status` LeadStatus default 'new', `score int null`, `score_reasons jsonb` (list[str]), `disqualify_reason text`, `icp_version_id uuid null`, `sourcing_run_id uuid null`, `sequence_step int default 0`, `next_action_at timestamptz null`, `agent_paused bool default false`, `first_contacted_at`, `last_outbound_at`, `last_inbound_at`, `ref_code text` (short code for lead-initiated chats, from `new_ref_code()`; unique per tenant), `dedupe_key text`; unique(tenant_id, dedupe_key) | P0-2 |
+| `leads` | `tenant_id`, `source text`, `source_ref text` (e.g. place_id), `name`, `category text`, `address`, `city`, `governorate`, `lat float`, `lng float`, `website`, `domain`, `google_maps_url`, `rating float`, `reviews_count int`, `raw jsonb`, `status` LeadStatus default 'new', `score int null`, `score_reasons jsonb` (list[str]), `disqualify_reason text`, `icp_version_id uuid null`, `sourcing_run_id uuid null`, `sequence_step int default 0`, `next_action_at timestamptz null`, `agent_paused bool default false`, `first_contacted_at`, `last_outbound_at`, `last_inbound_at`, `ref_code text` (short code for lead-initiated chats, from `new_ref_code()`; unique per tenant), `dedupe_key text`, `deleted_at timestamptz null` (set by DELETE `/leads/{id}`: the lead is hidden from every list, count, detail and agent job, but keeps its row, history, opt-out and `dedupe_key`, so sourcing never re-adds it); unique(tenant_id, dedupe_key) | P0-2, leads-crud |
 | `contacts` | `tenant_id`, `lead_id`, `type` ContactType, `value` (normalized), `source` ('google_places'\|'website'\|'manual'), `is_primary bool`, `confidence float`; unique(tenant_id, lead_id, type, value) | P0-2 |
 | `channel_connections` | `tenant_id`, `channel` ChannelType, `status` ('connected'\|'error'\|'disconnected'), `config jsonb` (non-secret: phone_number_id, waba_id, display_phone_number), `secrets_encrypted text` (Fernet JSON), `last_checked_at`, `last_error`; unique(tenant_id, channel) | P0-2, P3-2 |
 | `message_templates` | `tenant_id`, `channel`, `name` (Meta template name), `language` ('ar'), `category`, `purpose` ('intro'\|'followup'), `body_text`, `param_count int`, `status` ('approved'\|'pending'\|'rejected') | P0-2, P3-2 |
@@ -367,7 +367,7 @@ async def get_active_insights(session, tenant_id) -> list[str]
 
 | Job | Args | Owner | Chains to |
 |---|---|---|---|
-| `job_build_icp` | tenant_id, run_id=None | P1-3 | — |
+| `job_build_icp` | tenant_id, run_id=None, then_source=False (true after onboarding: queues the first sourcing run when the ICP is ready) | P1-3, setup-kickoff | — |
 | `job_run_sourcing` | tenant_id, max_results, run_id=None | P2-2 (orchestration), P2-1 (query+search) | `job_score_leads` |
 | `job_score_leads` | tenant_id, run_id | P2-3 | `job_enrich_leads` |
 | `job_enrich_leads` | tenant_id, lead_ids | P3-1 | — |
@@ -385,18 +385,19 @@ Enqueue helper: `app/workers/queue.py: async def enqueue(job_name: str, **kwargs
 |---|---|---|
 | POST `/auth/register` {email, password, full_name, company_name} | create tenant + owner + default settings | P0-4 |
 | POST `/auth/login`, POST `/auth/logout`, GET `/auth/me` | | P0-4 |
-| GET/PUT `/settings` ; GET `/settings/geo` (governorates + cities constant) | business settings | P1-2 |
+| GET/PUT `/settings` ; GET `/settings/geo` (governorates + cities constant). When PUT moves `onboarding_completed` false → true, the first ICP build is queued (trigger `chained`) and, once it succeeds, the first sourcing run (trigger `chained`); a queue failure never fails the save | business settings | P1-2, setup-kickoff |
 | POST `/knowledge` (multipart), GET `/knowledge`, DELETE `/knowledge/{id}` | files | P1-1 |
 | POST `/icp/generate` → {run_id} ; GET `/icp/active` ; GET `/icp/versions` ; PUT `/icp/active` {company_profile, icp, notes} → new version source=user | | P1-3 (API), P1-4 (UI) |
 | POST `/runs/sourcing` {max_results?} → {run_id} | "Run agent now" | P2-2 |
 | GET `/runs?kind=&page=` ; GET `/runs/{id}` (with steps) | Agent Activity | P0-3 (API), P2-4 (UI) |
 | GET `/leads?status=&min_score=&q=&governorate=&sourcing_run_id=&sort=&page=` ; GET `/leads/stats` (counts per status) ; GET `/leads/{id}` (contacts, messages, history, notes, outcome) | | P2-4 list + stats, P4-1 detail |
+| POST `/leads` {name, phone, category?, address?, city?, governorate?, website?} → 201 lead summary (source `manual`, status `new`; `phone` is required, must be an Egyptian mobile (422 `not_a_mobile` for a landline) and becomes the primary mobile contact; 409 `duplicate_lead` when the dedupe key or mobile is already known) ; DELETE `/leads/{id}` → 204 (sets `deleted_at`, pauses the agent, clears `next_action_at`; 404 if already hidden) | add / delete leads by hand | leads-crud |
 | PATCH `/leads/{id}` {status?, agent_paused?} ; POST `/leads/{id}/notes` ; POST `/leads/{id}/outcome` {outcome, value_egp?, reason?} ; POST `/leads/{id}/contacts` {type, value} | CRM actions | P4-1 |
-| POST `/leads/{id}/messages` {body} | manual WhatsApp text inside the 24h window | P4-1 |
+| POST `/leads/{id}/messages` {body} → 201 message (`wa_link` field, null unless assisted) | manual WhatsApp message: inside the 24h window a TEXT sent through the Cloud API; outside it an ASSISTED message (`awaiting_manual_send`, purpose `reply`) whose `wa_link` opens the owner's own WhatsApp (demo-routed), finished with `/outreach/messages/{id}/mark-sent`; 409 `demo_whitelist_empty` / `no_mobile` when no link can be built; opted-out leads are refused. GET `/leads/{id}` also returns `wa_link` on its awaiting_manual_send messages | P4-1, manual-assisted |
 | GET `/leads/export.xlsx` | Excel export | P4-1 |
 | GET `/outreach/queue` ; POST `/outreach/messages/{id}/approve` {params?, body?} ; POST `/outreach/messages/{id}/reject` ; POST `/outreach/approve-bulk` {ids} | approvals | P3-3 |
 | GET `/outreach/assisted` (awaiting_manual_send messages + `wa_link`) ; POST `/outreach/messages/{id}/mark-sent` ; skip = `/reject` | assisted sending | P3-3 |
-| GET `/channels` ; PUT `/channels/whatsapp` {phone_number_id, waba_id, access_token} ; POST `/channels/whatsapp/test` {to} ; POST `/channels/whatsapp/templates/sync` | | P3-2 |
+| GET `/channels` ; PUT `/channels/whatsapp` {phone_number_id, waba_id, access_token} ; POST `/channels/whatsapp/test` {to} ; POST `/channels/whatsapp/templates/sync` ; DELETE `/channels/whatsapp` (a QR-linked number is also logged out of the gateway, so a new QR scan can link another number) | | P3-2, setup-kickoff |
 | GET/POST `/webhooks/whatsapp` | Meta webhook (verify + events) | P3-2 |
 | GET `/notifications` ; POST `/notifications/{id}/read` ; POST `/notifications/read-all` | | P4-2 |
 | GET `/dashboard` | home summary | P4-2 |

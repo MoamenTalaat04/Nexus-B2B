@@ -213,6 +213,7 @@ class MockLead:
     ref_code: str = "N3XUS1"
     dedupe_key: str | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    deleted_at: datetime | None = None  # soft delete (DELETE /leads/{id})
 
 
 @dataclass

@@ -8,6 +8,7 @@ import {
   Loader2,
   MapPin,
   PauseCircle,
+  Plus,
   RefreshCw,
   Search,
   Star,
@@ -23,6 +24,7 @@ import { Label } from "@/components/ui/label";
 import { ApiError, api } from "@/lib/api";
 import type { LeadListOut, LeadSummaryOut } from "@/lib/leads-types";
 import { cn } from "@/lib/utils";
+import { AddLeadDialog } from "@/features/leads/components/add-lead-dialog";
 
 interface PipelineColumn {
   id: string;
@@ -85,6 +87,7 @@ export function PipelineBoard() {
   const [dragOverCol, setDragOverCol] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
 
   // Won / Lost Outcome Modal
   const [outcomeTarget, setOutcomeTarget] = useState<{
@@ -215,6 +218,10 @@ export function PipelineBoard() {
               className="h-9 pl-8 text-xs"
             />
           </div>
+          <Button type="button" variant="outline" size="sm" onClick={() => setAddOpen(true)}>
+            <Plus className="mr-1.5 size-3.5" />
+            Add Lead
+          </Button>
           <Button type="button" variant="outline" size="sm" onClick={() => void loadLeads()}>
             <RefreshCw className="mr-1.5 size-3.5" />
             Refresh
@@ -446,6 +453,15 @@ export function PipelineBoard() {
             </div>
           </div>
         </div>
+      )}
+      {addOpen && (
+        <AddLeadDialog
+          onClose={() => setAddOpen(false)}
+          onCreated={async () => {
+            setAddOpen(false);
+            await loadLeads();
+          }}
+        />
       )}
     </div>
   );

@@ -1,4 +1,4 @@
-"""Leads list and stats API (P2-4, CONTRACTS section 11)."""
+"""Leads list and stats API (P2-4, CONTRACTS section 11). Deleted leads are never listed or counted."""
 
 import uuid
 from typing import Literal
@@ -25,7 +25,7 @@ def _build_filters(
     governorate: str | None,
     sourcing_run_id: uuid.UUID | None,
 ) -> list[ColumnElement[bool]]:
-    filters: list[ColumnElement[bool]] = [Lead.tenant_id == tenant_id]
+    filters: list[ColumnElement[bool]] = [Lead.tenant_id == tenant_id, Lead.deleted_at.is_(None)]
     if status is not None:
         filters.append(Lead.status == status.value)
     if min_score is not None:
@@ -94,30 +94,7 @@ async def list_leads(
         .all()
     )
     return LeadListOut(
-        items=[
-            LeadSummaryOut(
-                id=row.id,
-                ref_code=row.ref_code,
-                source=row.source,
-                name=row.name,
-                category=row.category,
-                address=row.address,
-                city=row.city,
-                governorate=row.governorate,
-                website=row.website,
-                rating=row.rating,
-                reviews_count=row.reviews_count,
-                status=row.status,
-                score=row.score,
-                score_reasons=list(row.score_reasons or []),
-                disqualify_reason=row.disqualify_reason,
-                sourcing_run_id=row.sourcing_run_id,
-                agent_paused=row.agent_paused,
-                created_at=row.created_at,
-                updated_at=row.updated_at,
-            )
-            for row in rows
-        ],
+        items=[LeadSummaryOut.from_lead(row) for row in rows],
         total=total,
         page=page,
         page_size=page_size,
@@ -131,13 +108,17 @@ async def leads_stats(
 ) -> LeadStatsOut:
     rows = (
         await session.execute(
-            select(Lead.status, func.count()).where(Lead.tenant_id == user.tenant_id).group_by(Lead.status)
+            select(Lead.status, func.count())
+            .where(Lead.tenant_id == user.tenant_id, Lead.deleted_at.is_(None))
+            .group_by(Lead.status)
         )
     ).all()
     by_status = {str(status_val): int(count) for status_val, count in rows}
     total = sum(by_status.values())
     avg_raw = await session.scalar(
-        select(func.avg(Lead.score)).where(Lead.tenant_id == user.tenant_id, Lead.score.is_not(None))
+        select(func.avg(Lead.score)).where(
+            Lead.tenant_id == user.tenant_id, Lead.deleted_at.is_(None), Lead.score.is_not(None)
+        )
     )
     return LeadStatsOut(
         total=total,

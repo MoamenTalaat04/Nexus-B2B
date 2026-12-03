@@ -67,6 +67,8 @@ export interface LeadMessageOut {
   error: string | null;
   sent_at: string | null;
   created_at: string;
+  /** Assisted messages waiting to be sent: opens the owner's own WhatsApp (demo-routed). */
+  wa_link?: string | null;
 }
 
 export interface LeadHistoryOut {

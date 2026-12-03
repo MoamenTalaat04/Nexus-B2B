@@ -15,7 +15,7 @@ const SETTINGS_TABS = [
   { id: "business", label: "Business" },
   { id: "agent", label: "Agent" },
   { id: "knowledge", label: "Knowledge" },
-  { id: "channels", label: "Channels" },
+  { id: "channels", label: "Link your WhatsApp" },
   { id: "billing", label: "Plan & Billing" },
   { id: "team", label: "Team" },
   { id: "security", label: "Security" },

@@ -1,12 +1,14 @@
 """CRM routes (P4-1, CONTRACTS section 11). The list and /leads/stats belong to P2-4 (app/api/leads.py, D).
 
+POST  /api/v1/leads                      add a lead by hand (leads-crud); 409 duplicate_lead
+DELETE /api/v1/leads/{id}                hide a lead (soft delete, leads-crud); 204
 GET   /api/v1/leads/export.xlsx          Excel export (same filters as the list)
 GET   /api/v1/leads/{id}                 lead + contacts + messages + history + notes + outcome
 PATCH /api/v1/leads/{id}                 {status?, agent_paused?}
 POST  /api/v1/leads/{id}/notes           {body}
 POST  /api/v1/leads/{id}/outcome         {outcome: won|lost, value_egp?, reason?}
 POST  /api/v1/leads/{id}/contacts        {type, value}
-POST  /api/v1/leads/{id}/messages        {body}  manual text; 409 window_closed outside the 24h window
+POST  /api/v1/leads/{id}/messages        {body}  manual message; assisted + wa_link outside the 24h window
 """
 
 import uuid
@@ -18,11 +20,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.security import CurrentUser, get_current_user
 from app.db import get_session
 from app.models.enums import LeadStatus
+from app.schemas.leads import LeadCreateIn, LeadSummaryOut
 from app.services import crm
 
 router = APIRouter(prefix="/leads", tags=["crm"])
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@router.post("", response_model=LeadSummaryOut, status_code=201)
+async def create_lead(
+    data: LeadCreateIn,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> LeadSummaryOut:
+    return LeadSummaryOut.from_lead(await crm.create_lead(session, user.tenant_id, data))
+
+
+@router.delete("/{lead_id}", status_code=204, response_class=Response)
+async def delete_lead(
+    lead_id: uuid.UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    await crm.delete_lead(session, user.tenant_id, lead_id)
+    return Response(status_code=204)
 
 
 @router.get("/export.xlsx", response_class=Response)
