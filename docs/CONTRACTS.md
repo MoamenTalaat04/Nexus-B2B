@@ -81,7 +81,7 @@ Intent → status mapping (used by the reply pipeline):
 | `agent_steps` | `tenant_id`, `run_id` FK, `seq int`, `step_type` StepType, `name text`, `input jsonb`, `output jsonb`, `model text null`, `input_tokens int`, `output_tokens int`, `cache_read_tokens int`, `cost_usd numeric(12,6)`, `latency_ms int`, `lead_id uuid null` | P0-2, P0-3 |
 | `search_queries` | `tenant_id`, `run_id`, `source text`, `query_text`, `region jsonb`, `results_count int` | P0-2, P2-1 |
 | `leads` | `tenant_id`, `source text`, `source_ref text` (e.g. place_id), `name`, `category text`, `address`, `city`, `governorate`, `lat float`, `lng float`, `website`, `domain`, `google_maps_url`, `rating float`, `reviews_count int`, `raw jsonb`, `status` LeadStatus default 'new', `score int null`, `score_reasons jsonb` (list[str]), `disqualify_reason text`, `icp_version_id uuid null`, `sourcing_run_id uuid null`, `sequence_step int default 0`, `next_action_at timestamptz null`, `agent_paused bool default false`, `first_contacted_at`, `last_outbound_at`, `last_inbound_at`, `ref_code text` (short code for lead-initiated chats, from `new_ref_code()`; unique per tenant), `dedupe_key text`, `deleted_at timestamptz null` (set by DELETE `/leads/{id}`: the lead is hidden from every list, count, detail and agent job, but keeps its row, history, opt-out and `dedupe_key`, so sourcing never re-adds it); unique(tenant_id, dedupe_key) | P0-2, leads-crud |
-| `contacts` | `tenant_id`, `lead_id`, `type` ContactType, `value` (normalized), `source` ('google_places'\|'website'\|'manual'), `is_primary bool`, `confidence float`, `on_whatsapp bool null` (mobiles only: null = unknown, false = WhatsApp reported the number undeliverable (131026), true = a message to it was delivered; sending skips a mobile marked false; never set from demo-routed sends); unique(tenant_id, lead_id, type, value) | P0-2, find-phones |
+| `contacts` | `tenant_id`, `lead_id`, `type` ContactType, `value` (normalized), `source` ('google_places'\|'website'\|'web_search'\|'manual'\|'lead_initiated'), `is_primary bool`, `confidence float`, `on_whatsapp bool null` (mobiles only: null = unknown, false = WhatsApp reported the number undeliverable (131026), true = a message to it was delivered; sending skips a mobile marked false; never set from demo-routed sends); unique(tenant_id, lead_id, type, value) | P0-2, find-phones |
 | `channel_connections` | `tenant_id`, `channel` ChannelType, `status` ('connected'\|'error'\|'disconnected'), `config jsonb` (non-secret: phone_number_id, waba_id, display_phone_number), `secrets_encrypted text` (Fernet JSON), `last_checked_at`, `last_error`; unique(tenant_id, channel) | P0-2, P3-2 |
 | `message_templates` | `tenant_id`, `channel`, `name` (Meta template name), `language` ('ar'), `category`, `purpose` ('intro'\|'followup'), `body_text`, `param_count int`, `status` ('approved'\|'pending'\|'rejected') | P0-2, P3-2 |
 | `conversations` | `tenant_id`, `lead_id`, `channel`, `contact_value` (E.164 of the lead), `window_expires_at timestamptz null` (24h customer-service window) ; unique(tenant_id, lead_id, channel) | P0-2, P3-2 |
@@ -241,10 +241,15 @@ class ContactCandidate(BaseModel):
 
 class Enricher(Protocol):
     name: str
-    async def enrich(self, *, lead_name: str, website: str | None, known: list[ContactCandidate], place_id: str | None = None) -> list[ContactCandidate]: ...
-    # place_id: the lead's Google place id, passed only by the find-phones job (P3-1 enrichment passes None).
-    # The places_details enricher (official Places API Place Details, never page scraping) acts only when it is set
-    # and `known` has no phone; every other enricher ignores it.
+    async def enrich(self, *, lead_name: str, website: str | None, known: list[ContactCandidate],
+                     place_id: str | None = None, area: str | None = None) -> list[ContactCandidate]: ...
+    # place_id / area: passed only by the find-phones job (P3-1 enrichment passes None). area = the lead's city /
+    # governorate. The places_details enricher (official Places API Place Details, never page scraping) acts only
+    # when place_id is set and `known` has no phone. The web_phone_search enricher (built by
+    # registry.get_phone_web_search from the Super Admin's google_search / facebook / instagram search source key;
+    # None in mock mode or without a key) searches Google results, including the business's Facebook and Instagram
+    # pages, for an Egyptian mobile and keeps it only when the same result names the business (source 'web_search',
+    # confidence 0.5). Facebook / Instagram / Google Maps pages are never fetched or scraped directly.
 
 class SendResult(BaseModel):
     ok: bool; provider_message_id: str | None = None; error: str | None = None
@@ -374,11 +379,11 @@ async def get_active_insights(session, tenant_id) -> list[str]
 | `job_run_sourcing` | tenant_id, max_results, run_id=None | P2-2 (orchestration), P2-1 (query+search) | `job_score_leads`, `job_find_missing_phones` |
 | `job_score_leads` | tenant_id, run_id | P2-3 | `job_enrich_leads` |
 | `job_enrich_leads` | tenant_id, lead_ids | P3-1 | — |
-| `job_find_missing_phones` | tenant_id, lead_ids=None, run_id=None, use_places=True (run kind `enrichment`; after sourcing it is queued with the new leads that have no mobile and use_places=False, because Text Search just returned the same phone fields) | find-phones | — |
+| `job_find_missing_phones` | tenant_id, lead_ids=None, use_places=True, trigger="chained" (run kind `enrichment`; automatic only, no endpoint: `job_run_sourcing` queues it with the new leads that have no mobile and use_places=False, because Text Search just returned the same phone fields; `job_daily_cycle` queues it per tenant with trigger="schedule" and `_job_id` `daily-phones:{tenant_id}:{day}`. A lead is searched again at most every 7 days, recorded in `lead.raw.phone_search`) | find-phones | — |
 | `job_outreach_tick` | (cron every 5 min, all tenants) | P3-3 | `job_send_message` |
 | `job_send_message` | message_id | P3-2 | — |
 | `job_handle_inbound` | message_id | P3-4 (stub by P3-2) | — |
-| `job_daily_cycle` | (cron 09:00 Africa/Cairo) | P2-2 | `job_run_sourcing` per enabled tenant |
+| `job_daily_cycle` | (cron 09:00 Africa/Cairo) | P2-2 | `job_run_sourcing`, `job_find_missing_phones` per enabled tenant |
 | `job_feedback` | tenant_id | P4-4 | — |
 
 Enqueue helper: `app/workers/queue.py: async def enqueue(job_name: str, **kwargs) -> str`.
@@ -397,7 +402,6 @@ Enqueue helper: `app/workers/queue.py: async def enqueue(job_name: str, **kwargs
 | GET `/leads?status=&min_score=&q=&governorate=&sourcing_run_id=&sort=&page=` ; GET `/leads/stats` (counts per status) ; GET `/leads/{id}` (contacts, messages, history, notes, outcome) | | P2-4 list + stats, P4-1 detail |
 | POST `/leads` {name, phone, category?, address?, city?, governorate?, website?} → 201 lead summary (source `manual`, status `new`; `phone` is required, must be an Egyptian mobile (422 `not_a_mobile` for a landline) and becomes the primary mobile contact; 409 `duplicate_lead` when the dedupe key or mobile is already known) ; DELETE `/leads/{id}` → 204 (sets `deleted_at`, pauses the agent, clears `next_action_at`; 404 if already hidden) | add / delete leads by hand | leads-crud |
 | PATCH `/leads/{id}` {status?, agent_paused?} ; POST `/leads/{id}/notes` ; POST `/leads/{id}/outcome` {outcome, value_egp?, reason?} ; POST `/leads/{id}/contacts` {type, value} | CRM actions | P4-1 |
-| POST `/leads/find-phones` {lead_ids?: uuid[]} → 202 {run_id} | find missing phones: for each non-deleted, non-opted-out lead of the tenant without a mobile contact (all of them, or only `lead_ids`), queue `job_find_missing_phones` (runs Google's known number, a Place Details lookup and the website crawler; saves contacts; a `no_contact` lead that gets a mobile moves to `enriched`). 503 `queue_unavailable` | find-phones |
 | POST `/leads/{id}/messages` {body} → 201 message (`wa_link` field, null unless assisted) | manual WhatsApp message: inside the 24h window a TEXT sent through the Cloud API; outside it an ASSISTED message (`awaiting_manual_send`, purpose `reply`) whose `wa_link` opens the owner's own WhatsApp (demo-routed), finished with `/outreach/messages/{id}/mark-sent`; 409 `demo_whitelist_empty` / `no_mobile` when no link can be built; opted-out leads are refused. GET `/leads/{id}` also returns `wa_link` on its awaiting_manual_send messages | P4-1, manual-assisted |
 | GET `/leads/export.xlsx` | Excel export | P4-1 |
 | GET `/outreach/queue` ; POST `/outreach/messages/{id}/approve` {params?, body?} ; POST `/outreach/messages/{id}/reject` ; POST `/outreach/approve-bulk` {ids} | approvals | P3-3 |
