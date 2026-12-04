@@ -334,3 +334,20 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - Integrations: the "Email — Enrichment" card is removed (WhatsApp is the only channel).
 - Checks: `npm run check` 0 errors. Not done: a vector (SVG) version of the logo for print-size use; the
   Enterprise card still says "Start Free Trial" because the site has no contact page.
+
+## messages · better WhatsApp outreach and reply prompts (Dec 4, Moamen Talaat)
+
+- Review: the first-message prompt passed the ICP pain points and angle but never used them, ended with no question,
+  praised ratings, used raw Google Maps names and had no examples; follow-ups were written without the earlier
+  message. The reply prompt had no AI-disclosure rule, no untrusted-data rule, no intent playbook and no tool guidance.
+- `message_personalizer@2`: new prompt (structure, ICP pain point → value, one closing question, greeting and
+  "حضرتك" rules, no rating praise, 3 good / 2 bad Egyptian Arabic examples); `display_name()`; follow-ups get the last
+  outbound message as `<previous_message>` (`outreach._previous_outbound_body`); SMART tier; the fallback text now
+  ends with a question.
+- `reply_agent@2`: new prompt (AI disclosure, untrusted data, intent playbook, tools, style); customer messages wrapped
+  in `<lead_message>`, snippets in `<knowledge_snippets>`, per-request data moved out of the cached context.
+- Eval: new suite `message_quality` (15 leads, deterministic rules + optional AI judge, can run an older prompt file).
+  Ran with the mock LLM only (12/15; the 3 English cases fail on language because the mock fixture is Arabic).
+- Tests: `tests/test_reply_agent.py`, `tests/test_evals_message_quality.py`, follow-up / display-name tests in
+  `tests/test_outreach.py`; updated mock fixture `message_personalizer.assisted.json`.
+- Not done: a live eval run comparing @1 and @2 (needs a real `LLM_API_KEY`; costs money).

@@ -347,10 +347,27 @@ async def _process_lead(ctx: _Context, lead: Lead) -> None:
     result.created += 1
 
 
+async def _previous_outbound_body(session: AsyncSession, lead: Lead) -> str | None:
+    """The text of the last message we sent this lead, so a follow-up can refer back to it."""
+    body = await session.scalar(
+        select(Message.body)
+        .where(
+            Message.tenant_id == lead.tenant_id,
+            Message.lead_id == lead.id,
+            Message.direction == MessageDirection.OUTBOUND.value,
+            Message.body != "",
+        )
+        .order_by(Message.created_at.desc())
+        .limit(1)
+    )
+    return body or None
+
+
 async def _create_message(
     ctx: _Context, lead: Lead, step: dict[str, Any], purpose: OutreachPurpose
 ) -> tuple[Message | None, str]:
     session, settings = ctx.session, ctx.settings
+    previous = await _previous_outbound_body(session, lead) if purpose == OutreachPurpose.FOLLOWUP else None
     is_qr_linked = bool(
         ctx.connection is not None
         and ctx.connection.status == "connected"
@@ -359,7 +376,13 @@ async def _create_message(
     if is_qr_linked:
         link = messaging.assistant_link(settings, ctx.connection, lead)
         draft = await personalizer.write_assisted(
-            ctx.run, profile=ctx.profile, icp=ctx.icp, lead=lead, step_purpose=purpose, assistant_link=link
+            ctx.run,
+            profile=ctx.profile,
+            icp=ctx.icp,
+            lead=lead,
+            step_purpose=purpose,
+            assistant_link=link,
+            previous_message=previous,
         )
         message = await messaging.create_outbound(
             session,
@@ -376,7 +399,13 @@ async def _create_message(
     if settings.first_touch_mode == FirstTouchMode.ASSISTED.value:
         link = messaging.assistant_link(settings, ctx.connection, lead)
         assisted = await personalizer.write_assisted(
-            ctx.run, profile=ctx.profile, icp=ctx.icp, lead=lead, step_purpose=purpose, assistant_link=link
+            ctx.run,
+            profile=ctx.profile,
+            icp=ctx.icp,
+            lead=lead,
+            step_purpose=purpose,
+            assistant_link=link,
+            previous_message=previous,
         )
         message = await messaging.create_outbound(
             session,
@@ -405,7 +434,13 @@ async def _create_message(
         ctx.result.skip("missing_template")
         return None, ""
     opening = await personalizer.personalize(
-        ctx.run, profile=ctx.profile, icp=ctx.icp, lead=lead, template=template, step_purpose=purpose
+        ctx.run,
+        profile=ctx.profile,
+        icp=ctx.icp,
+        lead=lead,
+        template=template,
+        step_purpose=purpose,
+        previous_message=previous,
     )
     message = await messaging.create_outbound(
         session,
