@@ -115,8 +115,31 @@ support a provider without an OpenAI-compatible endpoint, add a module in `app/a
 |---|---|---|---|
 | ICP builder (P1-3) | `icp_builder.py` / `prompts/icp_builder.md` (`icp_builder@1`) | `icp_builder.profile` → CompanyProfile, `icp_builder.icp` → ICP (SMART, medium) | `job_build_icp`, `POST /icp/generate` |
 | Query generator (P2-1) | `query_generator.py` / `prompts/query_generator.md` (`query_generator@1`) | `query_generator.plan` → QueryPlan (FAST, low) | B's sourcing job (P2-2); `recent_queries()` gives it `already_used` |
-| Message personalizer (P3-3) | `message_personalizer.py` / `prompts/message_personalizer.md` (`message_personalizer@1`) | `message_personalizer.opening` → PersonalizedOpening, `message_personalizer.assisted` → AssistedMessage (FAST, low) | `services/outreach.py` (job_outreach_tick) |
+| Message personalizer (P3-3) | `message_personalizer.py` / `prompts/message_personalizer.md` (`message_personalizer@2`) | `message_personalizer.opening` → PersonalizedOpening, `message_personalizer.assisted` → AssistedMessage (SMART, low) | `services/outreach.py` (job_outreach_tick); eval `message_quality` |
+| Reply agent (P3-4) | `reply_agent.py` / `prompts/reply_agent.md` (`reply_agent@2`) | `reply_agent.reply` tool loop (search_knowledge, get_company_offerings, escalate_to_human), fallback `reply_agent.reply_structured` (SMART, low) | `workers/jobs/inbound.py`; eval `reply_safety` |
 
 The ICP builder is the reference example: one shared `cached_context`, untrusted data in tags, code guardrails
 after the model (the owner's settings win), a DECISION step that records what the guardrails changed, and mock
 fixtures in `tests/fixtures/llm/icp_builder.*.json` that the UI (P1-4) and teammates can rely on.
+
+### Outreach messages (message personalizer @2)
+
+- The prompt builds every message the same way: greeting, who we are, one true detail about the lead (category or
+  area, never praise of its rating), one value sentence that answers the ICP pain point that best fits the lead
+  (`pain_points`, `value_proposition`, `outreach_angle`), and one easy closing question. Egyptian Arabic examples
+  (3 good, 2 bad) show the style.
+- `display_name()` cleans Google Maps names ("بيبي ستار - Baby Star | فرع مصر الجديدة" → "بيبي ستار"); the lead
+  data sends both `name` and `display_name`.
+- A follow-up gets the last message we sent the lead as untrusted `<previous_message>` (read by
+  `outreach._previous_outbound_body`, tenant-scoped), so it can refer back to it instead of being written blind.
+- Eval: `uv run poe eval message_quality` (15 fictional leads, 3 demo companies) checks length, language, closing
+  question, no prices / links / invented numbers / rating praise / raw names / formal Arabic. `EVAL_JUDGE=1` adds an
+  AI judge; `EVAL_PROMPT_FILE=old.md` runs another prompt version to compare. With the mock LLM every case gets the
+  same Arabic fixture, so the 3 English cases fail on language; only a live run measures the prompt.
+
+### Reply agent (@2)
+
+Customer messages are wrapped in `<lead_message>` and knowledge snippets in `<knowledge_snippets>` (a closing tag
+inside the text cannot end the block). The stable part holds only the company settings; the detected intent and the
+snippets ride on the last customer turn. The prompt adds: AI disclosure when asked, a playbook per detected intent,
+when to call each tool, and WhatsApp style (1–3 sentences, answer only what was asked, one question, a next step).
