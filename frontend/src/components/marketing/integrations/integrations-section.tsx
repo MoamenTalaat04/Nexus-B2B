@@ -66,23 +66,10 @@ function GooglePlacesIcon() {
   );
 }
 
-function GmailIcon() {
-  return (
-    <svg viewBox="0 0 48 48" className="size-12" aria-hidden="true">
-      <path fill="#4285F4" d="M8 15.5V35c0 1.4 1.1 2.5 2.5 2.5H15V22.4L8 15.5Z" />
-      <path fill="#34A853" d="M40 15.5V35c0 1.4-1.1 2.5-2.5 2.5H33V22.4l7-6.9Z" />
-      <path fill="#FBBC04" d="M33 13v9.4l7-6.9v-2.1c0-2.7-3.1-4.2-5.2-2.5L33 13Z" />
-      <path fill="#EA4335" d="M15 22.4V13l9 6.8 9-6.8v9.4l-9 6.8-9-6.8Z" />
-      <path fill="#C5221F" d="M8 13.4v2.1l7 6.9V13l-1.8-2.1C11.1 9.2 8 10.7 8 13.4Z" />
-    </svg>
-  );
-}
-
 const INTEGRATIONS = [
   { name: "WhatsApp", category: "Messaging", Icon: WhatsAppIcon },
   { name: "CRM Pipeline", category: "Lead Sync", Icon: SalesforceIcon },
   { name: "Google Places", category: "Discovery", Icon: GooglePlacesIcon },
-  { name: "Email", category: "Enrichment", Icon: GmailIcon },
 ] as const;
 
 export function IntegrationsSection() {
@@ -108,7 +95,7 @@ export function IntegrationsSection() {
         </p>
       </div>
 
-      <MotionReveal className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-5">
+      <MotionReveal className="mx-auto mt-12 grid max-w-3xl grid-cols-1 gap-4 sm:grid-cols-3">
         {INTEGRATIONS.map(({ name, category, Icon }) => (
           <div
             key={name}
