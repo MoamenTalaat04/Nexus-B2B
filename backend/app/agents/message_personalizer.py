@@ -1,12 +1,14 @@
 """Message personalizer (P3-3): fills WhatsApp template params, or writes an assisted message, for one lead.
 
-Two functions, one prompt (PROMPT_VERSION shared), FAST tier, effort low:
+Two functions, one prompt (PROMPT_VERSION shared), SMART tier (these are the first words a customer reads from
+us), effort low:
 - personalize()    → PersonalizedOpening: the {{n}} params of an approved template (api_template mode)
 - write_assisted() → AssistedMessage: a short text the owner sends personally (assisted mode, the default)
 
 The stable part (prompt + company profile + ICP [+ template body]) goes first; the lead, wrapped as
-untrusted <lead> data, goes last. Code checks every answer: params (count, ≤ 60 chars, one line, no prices
-or links) and assisted text (≤ 400 chars, no prices). A bad answer is retried once with the problems
+untrusted <lead> data (plus, for a follow-up, the
+<previous_message> we sent), goes last. Code checks every answer: params (count, ≤ 60 chars, one line, no
+prices or links) and assisted text (≤ 400 chars, no prices). A bad answer is retried once with the problems
 listed; if still bad, safe generic wording is used, so outreach never stalls on the model.
 The assistant link line is always added by code.
 """
@@ -23,7 +25,7 @@ from app.models.messaging import MessageTemplate
 from app.schemas.agent_io import ICP, AssistedMessage, CompanyProfile, PersonalizedOpening
 from app.services.messaging import render_template
 
-PROMPT_VERSION = "message_personalizer@1"
+PROMPT_VERSION = "message_personalizer@2"
 SYSTEM = (Path(__file__).parent / "prompts" / "message_personalizer.md").read_text(encoding="utf-8")
 
 MAX_PARAM_CHARS = 60
@@ -37,15 +39,25 @@ PRICE_RE = re.compile(
     re.IGNORECASE,
 )
 LINK_RE = re.compile(r"(https?://|www\.|wa\.me/)\S+", re.IGNORECASE)
+# Google Maps names often carry a branch, a slogan or a second language after a separator.
+NAME_SPLIT_RE = re.compile(r"\s+[-–—|/]\s+|\s*[|(\[]\s*")
+MAX_PREVIOUS_CHARS = 600
 
 
 # ---------------------------------------------------------------------------------------------- helpers
+
+
+def display_name(name: str) -> str:
+    """The business name as people say it: "محل نونو - Nono Kids | فرع مدينة نصر" → "محل نونو"."""
+    first = NAME_SPLIT_RE.split(name.strip(), maxsplit=1)[0].strip(" ،,.-–—|")
+    return first if len(first) >= 2 else name.strip()
 
 
 def lead_data(lead: Lead) -> str:
     """The lead as untrusted data. Phone numbers are deliberately left out."""
     data = {
         "name": lead.name,
+        "display_name": display_name(lead.name),
         "category": lead.category,
         "city": lead.city,
         "governorate": lead.governorate,
@@ -68,6 +80,16 @@ def _context(profile: CompanyProfile, icp: ICP, template: MessageTemplate | None
 
 def _step_words(purpose: OutreachPurpose) -> str:
     return "follow-up" if purpose == OutreachPurpose.FOLLOWUP else "first touch"
+
+
+def _request(lead: Lead, task: str, purpose: OutreachPurpose, previous_message: str | None) -> str:
+    """The per-request part: the lead, the earlier message (follow-ups only), then the task."""
+    parts = [lead_data(lead)]
+    if purpose == OutreachPurpose.FOLLOWUP and previous_message and previous_message.strip():
+        earlier = previous_message.strip()[:MAX_PREVIOUS_CHARS]
+        parts.append(f"<previous_message>\n{earlier}\n</previous_message>")
+    parts.append(f"Task: {task}\nStep: {_step_words(purpose)}")
+    return "\n\n".join(parts)
 
 
 def param_problems(params: list[str], count: int) -> list[str]:
@@ -93,7 +115,7 @@ def fallback_params(lead: Lead, count: int) -> list[str]:
     """Safe generic params: the business name, then its area (Egyptian Arabic)."""
     area = lead.city or lead.governorate
     candidates = [
-        lead.name.strip()[:MAX_PARAM_CHARS] or "حضرتك",
+        display_name(lead.name)[:MAX_PARAM_CHARS] or "حضرتك",
         (f"محلكم في {area}" if area else "محلكم")[:MAX_PARAM_CHARS],
         (lead.category or "نشاطكم")[:MAX_PARAM_CHARS],
     ]
@@ -140,11 +162,12 @@ async def personalize(
     lead: Lead,
     template: MessageTemplate,
     step_purpose: OutreachPurpose,
+    previous_message: str | None = None,
 ) -> PersonalizedOpening:
     """Fill the template's params for this lead; always returns sendable params."""
     user = (
-        f"{lead_data(lead)}\n\nTask: template params\nStep: {_step_words(step_purpose)}\n"
-        f"Parameters needed: {template.param_count}"
+        _request(lead, "template params", step_purpose, previous_message)
+        + f"\nParameters needed: {template.param_count}"
     )
     context = _context(profile, icp, template)
     result: PersonalizedOpening | None = None
@@ -153,7 +176,7 @@ async def personalize(
         result = await llm_structured(
             run,
             name="message_personalizer.opening",
-            tier=ModelTier.FAST,
+            tier=ModelTier.SMART,
             effort="low",
             system=SYSTEM,
             cached_context=context,
@@ -189,16 +212,17 @@ async def write_assisted(
     lead: Lead,
     step_purpose: OutreachPurpose,
     assistant_link: str | None,
+    previous_message: str | None = None,
 ) -> AssistedMessage:
     """A short message the owner sends personally; ends with the assistant link line when there is one."""
-    user = f"{lead_data(lead)}\n\nTask: assisted message\nStep: {_step_words(step_purpose)}"
+    user = _request(lead, "assisted message", step_purpose, previous_message)
     context = _context(profile, icp)
     problems: list[str] = []
     for attempt in (1, 2):
         result = await llm_structured(
             run,
             name="message_personalizer.assisted",
-            tier=ModelTier.FAST,
+            tier=ModelTier.SMART,
             effort="low",
             system=SYSTEM,
             cached_context=context,
@@ -213,9 +237,15 @@ async def write_assisted(
                 text=_with_link(text, assistant_link, profile.language), rationale=result.rationale
             )
     if profile.language.startswith("en"):
-        text = f"Hello {lead.name}, this is {profile.company_name}. {profile.one_liner}"
+        text = (
+            f"Hello {display_name(lead.name)}, this is {profile.company_name}. {profile.one_liner} "
+            "Would you like more details?"
+        )
     else:
-        text = f"أهلاً {lead.name}، معاك {profile.company_name}. {profile.one_liner}"
+        text = (
+            f"أهلاً {display_name(lead.name)}، معاك {profile.company_name}. {profile.one_liner} "
+            "تحب أبعتلك تفاصيل أكتر؟"
+        )
     return AssistedMessage(
         text=_with_link(_clean_text(text)[:MAX_ASSISTED_TEXT_CHARS], assistant_link, profile.language),
         rationale="Generic wording: the AI's message broke the rules (" + "; ".join(problems) + ").",
