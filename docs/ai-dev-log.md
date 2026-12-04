@@ -323,3 +323,14 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - Not done: checking a number on WhatsApp before the first send (WAHA has a check endpoint, not yet confirmed
   against our WAHA version). The web search needs a Serper / CSE key in Super Admin → Search sources; without one
   that step is skipped.
+
+## landing · brand logo, real plan prices, integrations (Dec 4, Moamen Talaat)
+
+- Logo: the NEXUS brand artwork (N with contact node and map pin, two-tone X wordmark) replaces the plain "N"
+  square in the shared `Logo` component; images in `frontend/src/assets/` with transparent backgrounds, a white
+  wordmark for dark mode. Favicon / app icon: `src/app/icon.png` and `apple-icon.png` (old `favicon.ico` removed).
+- Pricing: the landing page shows the in-app plans (Starter $29, Growth $99, Enterprise custom) from one shared
+  `src/config/plans.ts`, also used by the billing page, instead of "Custom / TBD" placeholders.
+- Integrations: the "Email — Enrichment" card is removed (WhatsApp is the only channel).
+- Checks: `npm run check` 0 errors. Not done: a vector (SVG) version of the logo for print-size use; the
+  Enterprise card still says "Start Free Trial" because the site has no contact page.
