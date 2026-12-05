@@ -1,15 +1,9 @@
 "use client";
 
 import { useParams } from "next/navigation";
+import { SupportTicketAdmin } from "@/features/admin/components/support-ticket-admin";
 
 export default function AdminSupportTicketDetailsPage() {
   const { id } = useParams<{ id: string }>();
-
-  return (
-    <div className="space-y-1">
-      <h1 className="text-xl font-bold tracking-tight text-foreground">Ticket Details</h1>
-      <p className="text-sm text-muted-foreground">ID: {id}</p>
-    </div>
-  );
+  return <SupportTicketAdmin id={id} />;
 }
-

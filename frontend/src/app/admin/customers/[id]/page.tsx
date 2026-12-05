@@ -1,15 +1,9 @@
 "use client";
 
 import { useParams } from "next/navigation";
+import { CustomerDetail } from "@/features/admin/components/customer-detail";
 
 export default function AdminCustomerDetailsPage() {
   const { id } = useParams<{ id: string }>();
-
-  return (
-    <div className="space-y-1">
-      <h1 className="text-xl font-bold tracking-tight text-foreground">Customer Details</h1>
-      <p className="text-sm text-muted-foreground">ID: {id}</p>
-    </div>
-  );
+  return <CustomerDetail id={id} />;
 }
-

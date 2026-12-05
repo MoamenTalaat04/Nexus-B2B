@@ -122,8 +122,24 @@ Catches customers who try to misuse the AI agent and lets the NEXUS team act on 
   admin (a temporary password is shown once), reset a password, disable or re-enable. Super Admins are not
   managed there, only on the server with `create_admin --role super_admin --ask-password`. Tests:
   `tests/test_admin_admins.py`.
+- **Dashboard and Customers** (`api/admin_customers.py`, both admin roles, read-only): `/admin/overview`
+  (platform numbers, 14-day activity, newest workspaces, a "needs attention" list) and `/admin/customers`
+  (search, status filter, per-workspace usage and detail). Actions reuse `/admin/moderation`. Tests:
+  `tests/test_admin_customers.py`.
 - **Admin login with Auth0 on**: admins are created here, not in Auth0, so `POST /auth/login` checks an
   admin's local password first; if it does not match, Auth0 decides as before. Customers always go through Auth0
   when it is configured. Tests: `tests/test_admin_login.py`.
 - **Older data**: `uv run poe scan-abuse` reports, `--apply` flags; the user is guessed as the workspace owner.
 - Tests: `tests/test_moderation.py`.
+
+## Support tickets (`support.py`, `api/support.py`, `api/admin_support.py`)
+- **Customers** (`/support`): any user of a workspace opens a ticket (subject, topic, description), reads the
+  replies, answers, and closes it. A ticket belongs to the workspace, so teammates see it too. At most 10
+  unresolved tickets per workspace (409 `too_many_open_tickets`). Admins get a 403 here.
+- **NEXUS team** (`/admin/support`, `platform_admin` and `super_admin`): an inbox across every workspace with
+  "need a reply" (the customer wrote last), urgent and "assigned to me" counts, status/priority filters and search
+  by subject, #number, workspace or email. A reply sends a `support_reply` notification to the workspace bell and
+  sets the status (default `waiting_customer`); the customer sees "NEXUS Support", not the admin's name.
+- **Status flow**: open → (admin replies) waiting_customer → (customer replies) open; an admin who takes an open
+  ticket moves it to in_progress; resolved/closed set `closed_at`, and a customer reply reopens the ticket.
+- Bodies are plain text from people: stored and shown as text (`dir="auto"`), never sent to an LLM.

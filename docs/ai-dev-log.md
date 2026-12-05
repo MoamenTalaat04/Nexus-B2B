@@ -422,3 +422,29 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - Fix: for `platform_admin` / `super_admin`, a matching local password logs in without asking Auth0; otherwise
   Auth0 still decides (admins who sign in through Auth0 keep working). Customers are unchanged.
 - Tests: `tests/test_admin_login.py` (6) with Auth0 switched on.
+
+## support · customer support tickets (Dec 7, Moamen Talaat)
+- Contract change (own `contract:` commit): `support_tickets` and `support_messages` tables, the `support_reply`
+  notification kind (migration 0017), customer routes `/support/tickets…` and the admin inbox
+  `/admin/support/tickets…` for both admin roles.
+- Customer `/support`: open/closed/all list with a "New reply" marker, a new-ticket form, and a ticket page to read,
+  reply, close, or reopen by replying. The bell's `support_reply` notice opens the Support page.
+- Admin `/admin/support`: counts (open, need a reply, urgent, assigned to me), status filter, search, table; the
+  ticket page has the conversation, a reply box with "then mark as", status/priority/assignee controls, the
+  customer's workspace and requester, and their other tickets.
+- Tests: `tests/test_support.py` (8), including workspace isolation, admin-only inbox (forged role), the open
+  ticket limit, the status flow and the notification.
+- Not done: banned users and suspended workspaces cannot log in, so they cannot open a ticket; no email alerts to
+  admins about new tickets; no attachments.
+
+## admin-dashboard · Admin Dashboard and Customers Management (Dec 5, Moamen Talaat)
+- Contract change (own `contract:` commit): read-only `GET /admin/overview`, `GET /admin/customers`,
+  `GET /admin/customers/{id}` for platform_admin and super_admin (role from the database). No new tables.
+- `/admin`: platform numbers (workspaces, users, messages, leads, AI runs and LLM cost, open flags), three 14-day
+  single-series bar charts with hover values and a table view, a "needs attention" list (failed runs or messages,
+  WhatsApp errors, open high flags) and the newest workspaces.
+- `/admin/customers`: search by workspace, company or email (LIKE wildcards escaped), status filter, paging, owner,
+  WhatsApp state, usage and last activity. `/admin/customers/{id}`: users with warn / ban (Super Admin: lift ban),
+  setup, leads by status, flags, admin history, suspend / restore for Super Admins (existing moderation routes).
+- Tests: `tests/test_admin_customers.py` (7).
+- Not done: plans / billing per customer (no plan data in the backend yet); CSV export.

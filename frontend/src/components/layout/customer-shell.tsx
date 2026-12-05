@@ -196,7 +196,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
     };
   }, [pathname]);
 
-  async function handleNotificationClick(id: string, leadId: string | null) {
+  async function handleNotificationClick(id: string, leadId: string | null, kind: string) {
     try {
       await api.post(`/notifications/${id}/read`, {});
       void refreshOutreachBadge();
@@ -205,6 +205,8 @@ export function CustomerShell({ children }: { children: ReactNode }) {
     }
     if (leadId) {
       router.push(`/leads/${leadId}`);
+    } else if (kind === "support_reply") {
+      router.push(CUSTOMER_ROUTES.support);
     }
   }
 
@@ -335,7 +337,7 @@ export function CustomerShell({ children }: { children: ReactNode }) {
                     {notifications.map((n) => (
                       <DropdownMenuItem
                         key={n.id}
-                        onClick={() => void handleNotificationClick(n.id, n.lead_id)}
+                        onClick={() => void handleNotificationClick(n.id, n.lead_id, n.kind)}
                         className="flex cursor-pointer flex-col items-start gap-0.5 px-3 py-2"
                       >
                         <div className="flex w-full items-center justify-between gap-2">
