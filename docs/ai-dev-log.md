@@ -380,7 +380,8 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - `get_current_user` and login refuse banned users and suspended workspaces; the inbound job skips suspended ones.
 - Leads who try to manipulate the AI over WhatsApp (hidden orders, "say you are human") get no AI reply: the AI is
   paused for that lead and the owner is notified (`wants_management`). Our customer is not flagged for a lead's text.
-- `poe create-admin`, `poe scan-abuse`. Tests: `tests/test_moderation.py` (26), `tests/test_lead_manipulation.py` (7).
+- `poe create-admin` (now `app/cli/`, so it runs inside the server's API container; `--ask-password` for a real
+  admin login), `poe scan-abuse`. Tests: `tests/test_moderation.py` (26), `tests/test_lead_manipulation.py` (7).
 - Not done: detection on CSV/knowledge uploads and manual messages; email notice to a banned user.
 
 ## channels · WhatsApp QR code sometimes did not appear (Dec 5, Moamen Talaat)
@@ -403,3 +404,13 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - Tests: `backend/tests/test_whatsapp_qr.py` (12), `frontend/src/features/settings/components/whatsapp-qr-link.test.tsx`
   (8). 6 backend and 7 frontend tests fail on the old code.
 - Not done: a check against a real WAHA container and a phone; the browser check of the new UI states.
+
+## admin-cli · real Super Admin login and the Admins page (Dec 6, Moamen Talaat)
+- `create_admin` / `scan_abuse` moved from `backend/scripts/` to `backend/app/cli/` so they ship in the API image
+  and run on the server (`docker compose -f docker-compose.prod.yml run --rm --no-deps api python -m
+  app.cli.create_admin ... --ask-password`). `--ask-password` asks for your own password twice (hidden, 12+ chars).
+- Contract change (own `contract:` commit): `/admin/admins` routes (Super Admin only) and four new audit actions
+  (migration 0016). The Admins page lists admins, adds a `platform_admin` with a one-time temporary password,
+  resets passwords, disables and re-enables. Super Admins are only managed on the server.
+- Tests: `tests/test_admin_admins.py` (8), password rules in `tests/test_moderation.py`.
+- Not done: admins are not forced to change the temporary password on first login; no email invite.

@@ -114,6 +114,13 @@ Catches customers who try to misuse the AI agent and lets the NEXUS team act on 
   restores a whole workspace and reads the audit log (`GET /admin/moderation/actions`). Admins cannot ban each
   other and the "NEXUS Platform" workspace cannot be suspended. Roles are read from the database
   (`core/security.require_admin` / `require_super_admin`).
-- **Admin logins**: `uv run poe create-admin --email E --role platform_admin|super_admin [--write-to FILE]`.
+- **Admin logins** (`app/cli/create_admin.py`, ships in the API image): `uv run poe create-admin --email E --role
+  platform_admin|super_admin [--write-to FILE | --ask-password]`. On the server: `docker compose -f
+  docker-compose.prod.yml run --rm --no-deps api python -m app.cli.create_admin --email E --role super_admin
+  --ask-password` (hidden prompt, at least 12 characters).
+- **Admins page** `/admin/admins` (Super Admin only, `api/admin_admins.py`, `services/admins.py`): add a normal
+  admin (a temporary password is shown once), reset a password, disable or re-enable. Super Admins are not
+  managed there, only on the server with `create_admin --role super_admin --ask-password`. Tests:
+  `tests/test_admin_admins.py`.
 - **Older data**: `uv run poe scan-abuse` reports, `--apply` flags; the user is guessed as the workspace owner.
 - Tests: `tests/test_moderation.py`.
