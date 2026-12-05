@@ -60,6 +60,8 @@ check = { sequence = [
 ], help = "Everything CI runs; must pass before a PR" }
 eval = { cmd = "python -m evals.run", help = "Run an eval suite: poe eval <suite> (costs money)" }
 seed-demo = { cmd = "python -m scripts.seed_demo", help = "Create the demo tenant and data" }
+create-admin = { cmd = "python -m scripts.create_admin", help = "Create a platform_admin / super_admin login: poe create-admin --email E --role R" }
+scan-abuse = { cmd = "python -m scripts.scan_abuse", help = "Flag abuse in data from before abuse flags existed (--apply to save)" }
 
 # ---------------------------------------------------------------- tools
 [tool.ruff]

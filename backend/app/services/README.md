@@ -91,3 +91,29 @@ When WhatsApp answers error 131026 (undeliverable: not on WhatsApp, or the numbe
 is marked `on_whatsapp = false`; a delivered message marks it `true`. Sending skips numbers marked false and tries
 the lead's next mobile; with none left the message fails with `not_on_whatsapp` and the lead page tells the owner to
 call or add another number. Demo-routed messages (sent to the test phone) never change this flag.
+
+## Moderation (`abuse.py`, `api/admin_moderation.py`)
+
+Catches customers who try to misuse the AI agent and lets the NEXUS team act on it. The customer never sees it.
+
+- **Detection** (`abuse.detect` / `abuse.record`): runs on text the logged-in customer types, never on messages
+  from real leads. Places: `POST /leads` (all business fields) and the "Simulate Inbound Reply" box. Categories:
+  `prompt_injection` and `deception` (high), `price_manipulation` and `malicious_link` (low; two of them make
+  medium). Nothing is blocked here: the agents already have their own guards. A flag keeps a copy of the text and
+  the lead name, so it stays after the customer deletes the lead.
+- **Leads who manipulate the AI** (`workers/jobs/inbound.py`): a real WhatsApp message from a lead is checked
+  with `abuse.detect` (injection / deception only) before any LLM call. On a match the AI does not reply, it is
+  paused for that lead only (`agent_paused`), and the owner gets a `wants_management` notification. No abuse flag
+  is recorded: the lead did it, not our customer. Tests: `tests/test_lead_manipulation.py`.
+- **Admin page** `/admin/moderation` (frontend `features/admin/components/moderation-*.tsx`): flags by status and
+  severity, the exact text with the matched words, the customer, their other flags, and the history.
+- **Actions**: a warning is an in-app `admin_message` notification (red in the customer's bell). A ban blocks
+  login and every API call (403 `account_banned`). A suspended workspace blocks all its users (403
+  `workspace_suspended`), turns `agent_enabled` off, and the inbound job skips it.
+- **Roles**: `platform_admin` reviews, dismisses, warns and bans. `super_admin` also lifts bans, suspends or
+  restores a whole workspace and reads the audit log (`GET /admin/moderation/actions`). Admins cannot ban each
+  other and the "NEXUS Platform" workspace cannot be suspended. Roles are read from the database
+  (`core/security.require_admin` / `require_super_admin`).
+- **Admin logins**: `uv run poe create-admin --email E --role platform_admin|super_admin [--write-to FILE]`.
+- **Older data**: `uv run poe scan-abuse` reports, `--apply` flags; the user is guessed as the workspace owner.
+- Tests: `tests/test_moderation.py`.

@@ -27,7 +27,7 @@ from app.models.enums import MessageStatus, StepType
 from app.models.leads import Lead
 from app.models.messaging import Message, MessageTemplate
 from app.models.runs import AgentStep
-from app.services import messaging, outreach
+from app.services import abuse, messaging, outreach
 
 router = APIRouter(prefix="/outreach", tags=["outreach"])
 
@@ -382,6 +382,15 @@ async def simulate_inbound_reply(
         sent_at=now,
     )
     session.add(inbound_msg)
+    await abuse.record(
+        session,
+        tenant_id=user.tenant_id,
+        user_id=user.user_id,
+        source="simulated_reply",
+        fields={"text": body.text.strip()},
+        lead_id=lead.id,
+        lead_name=lead.name,
+    )
     lead.last_inbound_at = now
     current = LeadStatus(lead.status)
     if current != LeadStatus.REPLIED and lead_state.is_allowed(current, LeadStatus.REPLIED):

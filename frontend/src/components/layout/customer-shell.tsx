@@ -339,12 +339,36 @@ export function CustomerShell({ children }: { children: ReactNode }) {
                         className="flex cursor-pointer flex-col items-start gap-0.5 px-3 py-2"
                       >
                         <div className="flex w-full items-center justify-between gap-2">
-                          <span className={cn("truncate text-xs", n.read_at ? "font-medium" : "font-bold text-foreground")}>
+                          <span
+                            className={cn(
+                              "truncate text-xs",
+                              n.read_at ? "font-medium" : "font-bold text-foreground",
+                              n.kind === "admin_message" && "text-destructive",
+                            )}
+                          >
                             {n.title}
                           </span>
-                          {!n.read_at && <span className="size-2 shrink-0 rounded-full bg-amber-500" />}
+                          {!n.read_at && (
+                            <span
+                              className={cn(
+                                "size-2 shrink-0 rounded-full",
+                                n.kind === "admin_message" ? "bg-destructive" : "bg-amber-500",
+                              )}
+                            />
+                          )}
                         </div>
-                        {n.body && <span className="line-clamp-2 text-[11px] text-muted-foreground">{n.body}</span>}
+                        {n.body && (
+                          <span
+                            dir="auto"
+                            className={cn(
+                              "text-[11px] text-muted-foreground",
+                              // A message from the NEXUS team is shown in full; others stay short.
+                              n.kind === "admin_message" ? "whitespace-pre-wrap" : "line-clamp-2",
+                            )}
+                          >
+                            {n.body}
+                          </span>
+                        )}
                       </DropdownMenuItem>
                     ))}
                   </div>

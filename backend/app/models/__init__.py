@@ -9,12 +9,14 @@ from app.models.knowledge import KnowledgeFile
 from app.models.leads import Contact, Lead, LeadNote, LeadOutcome, LeadStatusHistory, SearchQuery
 from app.models.llm_provider import LlmProviderConfig
 from app.models.messaging import ChannelConnection, Conversation, DemoRoute, Message, MessageTemplate
+from app.models.moderation import AbuseFlag, ModerationAction
 from app.models.notifications import LearnedInsight, Notification
 from app.models.runs import AgentRun, AgentStep
 from app.models.search_source import SearchSourceConfig
 from app.models.tenants import BusinessSettings, Tenant, User
 
 __all__ = [
+    "AbuseFlag",
     "AgentRun",
     "AgentStep",
     "Base",
@@ -33,6 +35,7 @@ __all__ = [
     "LlmProviderConfig",
     "Message",
     "MessageTemplate",
+    "ModerationAction",
     "Notification",
     "SearchQuery",
     "SearchSourceConfig",
