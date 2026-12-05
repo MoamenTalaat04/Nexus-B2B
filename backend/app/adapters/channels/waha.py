@@ -43,49 +43,80 @@ class WhatsAppQRAdapter(ChannelAdapter):
         return f"{digits}@c.us"
 
     async def get_session_state(self) -> dict[str, Any]:
-        """Return WAHA session info + QR image data URL if waiting for scan."""
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            res = await client.get(
-                f"{self.base_url}/api/sessions/{self.session_name}",
-                headers=self._headers(),
-            )
-            if res.status_code == 404:
-                start_res = await client.post(
-                    f"{self.base_url}/api/sessions",
-                    headers=self._headers(),
-                    json={"name": self.session_name, "start": True},
-                )
-                start_res.raise_for_status()
-                info = start_res.json()
-            else:
-                res.raise_for_status()
-                info = res.json()
+        """Return WAHA session info + QR image data URL if waiting for scan.
 
+        Safe to call from several polls at once and self-healing:
+        - a missing session is created; if a concurrent poll created it first (WAHA answers 409/422),
+          it is read again;
+        - a STOPPED session is started and a FAILED one (e.g. no scan before the QR codes ran out) is
+          restarted, so the caller gets a fresh QR instead of a dead end;
+        - while the QR rotates WAHA may not have the next image yet: ``qr_data_url`` is then None and
+          the caller should simply poll again.
+        Network errors raise ``httpx.TransportError``; other gateway errors raise ``httpx.HTTPStatusError``.
+        """
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            info = await self._get_or_create(client)
             status = str(info.get("status") or "STARTING").upper()
-            if status == "STOPPED":
-                await client.post(
-                    f"{self.base_url}/api/sessions/{self.session_name}/start",
-                    headers=self._headers(),
-                )
+            if status in ("STOPPED", "FAILED"):
+                await self._start(client, restart=status == "FAILED")
                 status = "STARTING"
 
             qr_data_url: str | None = None
             if status == "SCAN_QR_CODE":
-                qr_res = await client.get(
-                    f"{self.base_url}/api/{self.session_name}/auth/qr",
-                    headers=self._headers(),
-                    params={"format": "image"},
-                )
-                if qr_res.status_code == 200 and qr_res.content:
-                    b64 = base64.b64encode(qr_res.content).decode("ascii")
-                    mime = qr_res.headers.get("content-type", "image/png").split(";")[0]
-                    qr_data_url = f"data:{mime};base64,{b64}"
+                qr_data_url = await self._fetch_qr(client)
 
             return {
                 "status": status,
                 "me": info.get("me"),
                 "qr_data_url": qr_data_url,
             }
+
+    async def _get_or_create(self, client: httpx.AsyncClient) -> dict[str, Any]:
+        url = f"{self.base_url}/api/sessions/{self.session_name}"
+        res = await client.get(url, headers=self._headers())
+        if res.status_code != 404:
+            res.raise_for_status()
+            return dict(res.json())
+        created = await client.post(
+            f"{self.base_url}/api/sessions",
+            headers=self._headers(),
+            json={"name": self.session_name, "start": True},
+        )
+        if created.status_code in (409, 422):
+            # Another poll (a second tab, React StrictMode, a refresh) created it a moment ago: read it.
+            again = await client.get(url, headers=self._headers())
+            again.raise_for_status()
+            return dict(again.json())
+        created.raise_for_status()
+        return dict(created.json())
+
+    async def _start(self, client: httpx.AsyncClient, *, restart: bool) -> None:
+        base = f"{self.base_url}/api/sessions/{self.session_name}"
+        if restart:
+            res = await client.post(f"{base}/restart", headers=self._headers())
+            if res.status_code not in (404, 405):
+                if res.status_code >= 400:
+                    logger.warning("WAHA restart of %s answered HTTP %s", self.session_name, res.status_code)
+                return
+            # A WAHA version without /restart: stop, then start.
+            await client.post(f"{base}/stop", headers=self._headers())
+        res = await client.post(f"{base}/start", headers=self._headers())
+        # 422 = already started by a concurrent poll; anything else is logged and the next poll will show it.
+        if res.status_code >= 400 and res.status_code != 422:
+            logger.warning("WAHA start of %s answered HTTP %s", self.session_name, res.status_code)
+
+    async def _fetch_qr(self, client: httpx.AsyncClient) -> str | None:
+        qr_res = await client.get(
+            f"{self.base_url}/api/{self.session_name}/auth/qr",
+            headers=self._headers(),
+            params={"format": "image"},
+        )
+        if qr_res.status_code != 200 or not qr_res.content:
+            logger.info("WAHA QR for %s not ready (HTTP %s)", self.session_name, qr_res.status_code)
+            return None
+        b64 = base64.b64encode(qr_res.content).decode("ascii")
+        mime = qr_res.headers.get("content-type", "image/png").split(";")[0]
+        return f"data:{mime};base64,{b64}"
 
     async def logout_session(self) -> None:
         async with httpx.AsyncClient(timeout=10.0) as client:

@@ -20,7 +20,19 @@ ABUSE_SOURCES = ("lead_create", "simulated_reply")
 ABUSE_CATEGORIES = ("prompt_injection", "price_manipulation", "malicious_link", "deception")
 ABUSE_SEVERITIES = ("low", "medium", "high")
 ABUSE_STATUSES = ("open", "dismissed", "actioned")
-MODERATION_ACTIONS = ("warn", "ban", "unban", "suspend_tenant", "unsuspend_tenant", "dismiss")
+MODERATION_ACTIONS = (
+    "warn",
+    "ban",
+    "unban",
+    "suspend_tenant",
+    "unsuspend_tenant",
+    "dismiss",
+    # admin accounts (/admin/admins, Super Admin only)
+    "admin_created",
+    "admin_password_reset",
+    "admin_disabled",
+    "admin_enabled",
+)
 
 
 class AbuseFlag(UUIDPkMixin, TimestampMixin, TenantMixin, Base):
