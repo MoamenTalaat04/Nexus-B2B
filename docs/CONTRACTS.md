@@ -13,7 +13,7 @@
 - API: JSON, under `/api/v1`. Errors: `{"error": {"code": "snake_case", "message": "..."}}`. Lists: `?page=1&page_size=25` → `{"items": [...], "total": n}`.
 - Errors are raised as `AppError(code, message, status_code)` from `app/core/errors.py` (scaffold); the global handler renders the shape above. Unknown routes, validation errors and crashes use the same shape (`not_found`, `validation_error`, `internal_error`).
 - Routers: any `app/api/<area>.py` exposing `router` is auto-mounted under `/api/v1`. Jobs: any `async def job_*` in `app/workers/jobs/*.py` is auto-registered; cron jobs go in a module-level `CRON_JOBS` list.
-- Auth: JWT in an httpOnly cookie `access_token`. The FastAPI dependency `get_current_user` returns `CurrentUser(user_id, tenant_id, role)`.
+- Auth: JWT in an httpOnly cookie `access_token`. The FastAPI dependency `get_current_user` returns `CurrentUser(user_id, tenant_id, role)`; it answers 403 `account_banned` for a banned user and 403 `workspace_suspended` for a suspended tenant (login too). Platform-admin routes use `require_admin` (platform_admin or super_admin) or `require_super_admin`, which read the role from the database: never from the token alone or from a request header.
 
 ## 2. Enums (`app/models/enums.py`)
 
@@ -72,8 +72,8 @@ Intent → status mapping (used by the reply pipeline):
 
 | Table | Columns (besides id/created_at/updated_at) | Owner task |
 |---|---|---|
-| `tenants` | `name` | P0-2 |
-| `users` | `tenant_id`, `email` (unique, lowercase), `password_hash` (argon2), `full_name`, `role` ('owner'\|'member') | P0-2 |
+| `tenants` | `name`, `suspended_at null`, `suspended_reason null` (moderation: blocks every user, stops the agent) | P0-2, moderation |
+| `users` | `tenant_id`, `email` (unique, lowercase), `password_hash` (argon2), `full_name`, `role` ('owner'\|'member'\|'platform_admin'\|'super_admin'; admins live in the "NEXUS Platform" tenant), `banned_at null`, `banned_reason null` | P0-2, moderation |
 | `business_settings` | `tenant_id` (unique), `company_name`, `website`, `description`, `ideal_customer_text text` (owner's own words about who they sell to), `products jsonb` (list of {name, description, price_range, min_order}), `target_regions jsonb` (list of {country default 'Egypt', governorate, cities[], lat float\|null, lng float\|null, radius_km float\|null (0–500)}; Egyptian governorates/cities are canonicalised via `geo_eg`, other names are kept as typed), `language` (free BCP-47-style code, 2–24 chars; default 'ar-EG'), `tone` ('friendly'\|'formal'), `allowed_offers text`, `max_discount_percent int default 0`, `autonomy_mode default 'approve_all'`, `first_touch_mode default 'assisted'` FirstTouchMode, `agent_enabled bool default false`, `daily_new_leads_target int default 30`, `daily_send_cap int default 20`, `quiet_hours_start time default '10:00'`, `quiet_hours_end time default '20:00'`, `working_days int[] default {0,1,2,3,5,6}` (Mon=0 … Sun=6; default Sat–Thu), `score_threshold int default 6`, `sequence_steps jsonb default [{"day_offset":0,"purpose":"first_touch","template":"intro"},{"day_offset":3,"purpose":"followup","template":"followup"}]`, `demo_mode bool default true`, `demo_whitelist jsonb default []` (E.164 list), `onboarding_completed bool default false` | P0-2 (cols), P1-2 (API/UI) |
 | `knowledge_files` | `tenant_id`, `filename`, `mime_type`, `size_bytes`, `storage_path`, `extracted_text text`, `char_count int`, `status` ('processing'\|'ready'\|'failed'), `error text` | P0-2, P1-1 |
 | `icp_versions` | `tenant_id`, `version int`, `company_profile jsonb` (CompanyProfile), `icp jsonb` (ICP), `source` ('agent'\|'user'), `is_active bool`, `notes text`; unique(tenant_id, version) | P0-2, P1-3 |
@@ -90,7 +90,9 @@ Intent → status mapping (used by the reply pipeline):
 | `lead_status_history` | `tenant_id`, `lead_id`, `from_status`, `to_status`, `reason text`, `actor` ('agent'\|'user'\|'system'), `actor_user_id null` | P0-2 |
 | `lead_notes` | `tenant_id`, `lead_id`, `author_user_id`, `body` | P0-2 |
 | `lead_outcomes` | `tenant_id`, `lead_id`, `outcome` ('won'\|'lost'), `value_egp numeric(14,2) null`, `reason text` | P0-2 |
-| `notifications` | `tenant_id`, `lead_id null`, `kind` ('hot_lead'\|'wants_management'\|'wants_offer'\|'needs_approval'\|'channel_error'\|'run_failed'), `title`, `body`, `read_at null` (in-app only) | P0-2 |
+| `notifications` | `tenant_id`, `lead_id null`, `kind` ('hot_lead'\|'wants_management'\|'wants_offer'\|'needs_approval'\|'channel_error'\|'run_failed'\|'admin_message'), `title`, `body`, `read_at null` (in-app only; `admin_message` = a warning from the NEXUS team) | P0-2, moderation |
+| `abuse_flags` | `tenant_id`, `user_id null`, `lead_id null` (no FK: survives lead deletion), `lead_name null`, `source` ('lead_create'\|'simulated_reply'), `categories jsonb` (list of 'prompt_injection'\|'deception'\|'price_manipulation'\|'malicious_link'), `severity` ('low'\|'medium'\|'high'), `excerpt` (≤1000 chars), `details jsonb`, `status` ('open'\|'dismissed'\|'actioned'), `reviewed_by_user_id null`, `reviewed_at null`. Platform admins only; never exposed to tenant users | moderation |
+| `moderation_actions` | `tenant_id` (target), `actor_user_id`, `actor_role`, `target_user_id null`, `flag_id null`, `action` ('warn'\|'ban'\|'unban'\|'suspend_tenant'\|'unsuspend_tenant'\|'dismiss'), `message` | moderation |
 | `learned_insights` | `tenant_id`, `version int`, `insights jsonb` (list[str]), `stats jsonb`, `is_active bool` | P0-2, P4-4 |
 
 Note on `working_days`: Python `datetime.weekday()` numbering (Mon=0 … Sun=6). The default is Saturday–Thursday (Egyptian shops are usually closed or slow on Friday morning). The owner can change it.
@@ -412,6 +414,8 @@ Enqueue helper: `app/workers/queue.py: async def enqueue(job_name: str, **kwargs
 | GET `/dashboard` | home summary | P4-2 |
 | GET `/reports/summary?from=&to=` ; `/reports/funnel` ; `/reports/segments?by=governorate\|category\|score_band` ; `/reports/costs` ; `/reports/timeseries?metric=` | | P4-3 |
 | GET `/insights` ; POST `/insights/run` ; POST `/insights/{id}/deactivate` | feedback loop | P4-4 |
+| GET `/admin/moderation/summary` ; GET `/admin/moderation/flags?status=open\|dismissed\|actioned\|all&severity=&page=&page_size=` ; GET `/admin/moderation/flags/{id}` (+ user, workspace, other flags, history) ; POST `/admin/moderation/flags/{id}/dismiss` {note?} ; POST `/admin/moderation/users/{id}/warn` {message, flag_id?} (→ `admin_message` notification) ; POST `/admin/moderation/users/{id}/ban` {reason, flag_id?} | moderation, platform_admin + super_admin (admins cannot be banned: 403) | moderation |
+| POST `/admin/moderation/users/{id}/unban` {reason?} ; POST `/admin/moderation/tenants/{id}/suspend` {reason, flag_id?} (also sets `agent_enabled=false`) ; POST `/admin/moderation/tenants/{id}/unsuspend` {reason?} ; GET `/admin/moderation/actions?page=` (audit log) | moderation, super_admin only (the platform tenant cannot be suspended) | moderation |
 
 ## 12. Demo routing (P3-2)
 When `settings.demo_mode` is true, `send_message` sends to `resolve_demo_target(...)` instead of the lead's number:

@@ -19,6 +19,7 @@ from app.core.security import (
     auth0_send_email_otp,
     auth0_signup,
     auth0_verify_email_otp,
+    blocked_error,
     clear_auth_cookie,
     create_access_token,
     get_current_user,
@@ -230,6 +231,8 @@ async def login(
             raise AppError("invalid_credentials", "Invalid email or password.", status_code=401)
 
     tenant = (await session.execute(select(Tenant).where(Tenant.id == user.tenant_id))).scalar_one()
+    if user.banned_at is not None or tenant.suspended_at is not None:
+        raise blocked_error(banned=user.banned_at is not None)
     biz_settings = await get_settings_for(session, tenant.id)
     await session.commit()
 
@@ -311,6 +314,9 @@ async def oauth_callback(
         biz_settings.company_name = tenant.name
         await session.commit()
 
+    suspended_at = await session.scalar(select(Tenant.suspended_at).where(Tenant.id == user.tenant_id))
+    if user.banned_at is not None or suspended_at is not None:
+        raise blocked_error(banned=user.banned_at is not None)
     token = create_access_token(user_id=user.id, tenant_id=user.tenant_id, role=user.role)
     origin = settings.FRONTEND_ORIGIN.rstrip("/")
     if user.role in ("super_admin", "platform_admin"):

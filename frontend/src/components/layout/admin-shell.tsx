@@ -15,6 +15,7 @@ import {
   Package,
   PanelLeft,
   PanelLeftClose,
+  ShieldAlert,
   ShieldCheck,
   UserCog,
 } from "lucide-react";
@@ -39,6 +40,7 @@ import { cn } from "@/lib/utils";
 const ADMIN_NAV_ITEMS = [
   { label: "Dashboard", href: ADMIN_ROUTES.dashboard, icon: LayoutDashboard, superAdminOnly: false },
   { label: "Customers", href: ADMIN_ROUTES.customers, icon: Building2, superAdminOnly: false },
+  { label: "Moderation", href: ADMIN_ROUTES.moderation, icon: ShieldAlert, superAdminOnly: false },
   { label: "Admins", href: ADMIN_ROUTES.admins, icon: UserCog, superAdminOnly: true },
   { label: "Plans", href: ADMIN_ROUTES.plans, icon: Package, superAdminOnly: false },
   { label: "Billing", href: ADMIN_ROUTES.billing, icon: CreditCard, superAdminOnly: true },

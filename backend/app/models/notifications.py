@@ -22,6 +22,7 @@ NOTIFICATION_KINDS = (
     "needs_approval",
     "channel_error",
     "run_failed",
+    "admin_message",  # a warning from the NEXUS team (moderation)
 )
 
 

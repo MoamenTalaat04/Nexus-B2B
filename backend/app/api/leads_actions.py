@@ -21,7 +21,7 @@ from app.core.security import CurrentUser, get_current_user
 from app.db import get_session
 from app.models.enums import LeadStatus
 from app.schemas.leads import LeadCreateIn, LeadSummaryOut
-from app.services import crm
+from app.services import abuse, crm
 
 router = APIRouter(prefix="/leads", tags=["crm"])
 
@@ -34,7 +34,27 @@ async def create_lead(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> LeadSummaryOut:
-    return LeadSummaryOut.from_lead(await crm.create_lead(session, user.tenant_id, data))
+    lead = await crm.create_lead(session, user.tenant_id, data)
+    out = LeadSummaryOut.from_lead(lead)
+    flag = await abuse.record(
+        session,
+        tenant_id=user.tenant_id,
+        user_id=user.user_id,
+        source="lead_create",
+        fields={
+            "name": data.name,
+            "category": data.category,
+            "address": data.address,
+            "city": data.city,
+            "governorate": data.governorate,
+            "website": data.website,
+        },
+        lead_id=out.id,
+        lead_name=out.name,
+    )
+    if flag is not None:
+        await session.commit()
+    return out
 
 
 @router.delete("/{lead_id}", status_code=204, response_class=Response)

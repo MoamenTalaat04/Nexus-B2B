@@ -4,12 +4,13 @@ import time
 import uuid
 
 import httpx
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.crypto import CryptoError
 from app.core.errors import AppError
+from app.core.security import require_super_admin
 from app.db import get_session
 from app.models.search_source import SearchSourceConfig
 from app.schemas.admin_search import (
@@ -30,9 +31,9 @@ from app.services.search_registry import (
 router = APIRouter(prefix="/admin/search-sources", tags=["admin-search"])
 
 
-def _require_super_admin(x_admin_role: str | None = Header(default=None, alias="X-Admin-Role")) -> None:
-    if x_admin_role != "super_admin":
-        raise AppError("forbidden", "Super Admin access required.", status_code=403)
+# The role comes from the logged-in user in the database. (It used to come from an X-Admin-Role header that
+# any client could send.)
+_require_super_admin = require_super_admin
 
 
 def _to_out(row: SearchSourceConfig) -> SearchSourceOut:
