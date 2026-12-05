@@ -34,3 +34,16 @@ so unrelated unavailable providers do not break application startup.
 5. Document its environment variables without adding secret values.
 
 Missing real adapters must raise a clear `NotImplementedError` naming the task that owns the provider.
+
+## WhatsApp QR linking (WAHA)
+`channels/waha.py` (`WhatsAppQRAdapter`) links a customer's own WhatsApp number through a WAHA gateway, one session
+per tenant (`tenant_<uuid hex>`). `GET /api/v1/channels/whatsapp/qr` calls `get_session_state()` on every poll
+(the UI polls every 3 seconds), which:
+- creates the session if WAHA does not know it, and reads it again when a concurrent poll created it first
+  (WAHA answers 409/422);
+- starts a `STOPPED` session and restarts a `FAILED` one (WAHA fails a session when nobody scans before its QR codes
+  run out), falling back to stop + start when `/restart` is missing;
+- returns `qr_data_url: null` while the next QR code is not ready yet; the caller just polls again.
+Network errors raise `httpx.TransportError` and other gateway errors `httpx.HTTPStatusError`; the route turns both
+into `status: "UNAVAILABLE"` with a short message, and the UI shows it with a Try again button.
+Tests: `tests/test_whatsapp_qr.py` (WAHA faked with respx).
