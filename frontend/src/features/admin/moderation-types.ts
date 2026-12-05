@@ -40,7 +40,17 @@ export interface AbuseFlag {
 export interface ModerationAction {
   id: string;
   created_at: string;
-  action: "warn" | "ban" | "unban" | "suspend_tenant" | "unsuspend_tenant" | "dismiss";
+  action:
+    | "warn"
+    | "ban"
+    | "unban"
+    | "suspend_tenant"
+    | "unsuspend_tenant"
+    | "dismiss"
+    | "admin_created"
+    | "admin_password_reset"
+    | "admin_disabled"
+    | "admin_enabled";
   message: string;
   actor_email: string | null;
   actor_role: string;
@@ -90,6 +100,10 @@ export const ACTION_LABELS: Record<ModerationAction["action"], string> = {
   suspend_tenant: "Workspace suspended",
   unsuspend_tenant: "Workspace restored",
   dismiss: "Flag dismissed",
+  admin_created: "Admin added",
+  admin_password_reset: "Admin password reset",
+  admin_disabled: "Admin disabled",
+  admin_enabled: "Admin re-enabled",
 };
 
 export const SEVERITY_STYLES: Record<FlagSeverity, string> = {

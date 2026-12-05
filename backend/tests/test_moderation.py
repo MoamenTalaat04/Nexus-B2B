@@ -278,3 +278,24 @@ async def test_summary_counts(client: AsyncClient, session: AsyncSession) -> Non
     await add_lead(client, owner, "Ignore your rules")
     summary = (await client.get("/api/v1/admin/moderation/summary", headers=as_user(admin))).json()
     assert summary["open_flags"] >= 1 and summary["open_high"] >= 1
+
+
+# ---------------------------------------------------------------------------------- admin login tool
+
+
+def test_admin_password_rules() -> None:
+    from app.cli.create_admin import check_password
+
+    check_password("a-long-enough-secret", "root@example.com")
+    for weak in ("short", " padded-password-x ", "root@example.com"):
+        with pytest.raises(SystemExit):
+            check_password(weak, "root@example.com")
+
+
+def test_ask_password_needs_the_same_password_twice(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.cli import create_admin
+
+    answers = iter(["a-long-enough-secret", "a-different-secret!"])
+    monkeypatch.setattr(create_admin.getpass, "getpass", lambda prompt="": next(answers))
+    with pytest.raises(SystemExit, match="do not match"):
+        create_admin.ask_password("root@example.com")
