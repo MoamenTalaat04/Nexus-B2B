@@ -122,6 +122,10 @@ Catches customers who try to misuse the AI agent and lets the NEXUS team act on 
   admin (a temporary password is shown once), reset a password, disable or re-enable. Super Admins are not
   managed there, only on the server with `create_admin --role super_admin --ask-password`. Tests:
   `tests/test_admin_admins.py`.
+- **Dashboard and Customers** (`api/admin_customers.py`, both admin roles, read-only): `/admin/overview`
+  (platform numbers, 14-day activity, newest workspaces, a "needs attention" list) and `/admin/customers`
+  (search, status filter, per-workspace usage and detail). Actions reuse `/admin/moderation`. Tests:
+  `tests/test_admin_customers.py`.
 - **Admin login with Auth0 on**: admins are created here, not in Auth0, so `POST /auth/login` checks an
   admin's local password first; if it does not match, Auth0 decides as before. Customers always go through Auth0
   when it is configured. Tests: `tests/test_admin_login.py`.
