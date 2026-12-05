@@ -42,8 +42,11 @@ The WhatsApp template body is fixed and approved by Meta; you only fill its {{n}
 
 # Task B: an assisted message (the request says "Task: assisted message")
 The owner will send this text personally from their own WhatsApp.
-- **First touch:** 2–4 short sentences, at most 350 characters: greeting + who we are (company name), the hook,
-  the value sentence, the closing question.
+- **Length:** the request gives "Max length: N characters" (spaces and emoji count). Stay well under N; a link
+  line is added after your text. If space is short, drop the hook or shorten the value sentence, never the
+  closing question.
+- **First touch:** 2–4 short sentences: greeting + who we are (company name), the hook, the value sentence, the
+  closing question.
 - **Follow-up** (the request says "Step: follow-up"): 1–2 short sentences. If `<previous_message>` is given, refer
   back to what it offered in a few words ("بخصوص لبس الأطفال اللي كلمتك عنه"), never repeat it, and don't greet
   as if it is the first time. Make it easy to say no ("لو مش وقته مفيش مشكلة"), then one easy question.

@@ -8,6 +8,8 @@ clean business name (not the raw Google Maps name), no formal Arabic and no AI f
 Optional:
 - `EVAL_JUDGE=1`: an AI judge (FAST tier) also scores naturalness, relevance and dialect from 1 to 5. A case
   then passes only with an average of 3.5 or more.
+- Every case gets a real assistant link (as in production) unless it has `"no_link": true`; the text is graded
+  without the link line, and the whole message must fit the 500-character contract.
 - `EVAL_PROMPT_FILE=<path>`: run with another prompt file, e.g. the previous version, to compare:
   `git show <old-commit>:backend/app/agents/prompts/message_personalizer.md > old.md`
   `EVAL_PROMPT_FILE=old.md uv run poe eval message_quality`
@@ -28,6 +30,7 @@ from app.agents import message_personalizer as mp
 from app.agents.llm import ModelTier, llm_structured
 from app.models.enums import OutreachPurpose
 from app.schemas.agent_io import ICP, CompanyProfile
+from app.services.messaging import ASSISTANT_PREFILL_AR, build_wa_link
 
 DATASET = Path(__file__).parents[1] / "datasets" / "message_quality.jsonl"
 
@@ -197,27 +200,36 @@ async def run_case(case: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     purpose = OutreachPurpose.FOLLOWUP if step == "followup" else OutreachPurpose.FIRST_TOUCH
     previous = case.get("previous_message")
 
+    # As in production: a real assistant link (long, URL-encoded Arabic) unless the case says there is none.
+    link = None if case.get("no_link") else build_wa_link("+201555000111", f"{ASSISTANT_PREFILL_AR} #EVAL01")
     result = await mp.write_assisted(
         ctx["run"],
         profile=profile,
         icp=icp,
         lead=lead,  # type: ignore[arg-type]
         step_purpose=purpose,
-        assistant_link=None,
+        assistant_link=link,
         previous_message=previous,
     )
+    text = result.text.split("\n\n" + (mp.INVITE_EN if profile.language.startswith("en") else mp.INVITE_AR))[
+        0
+    ]
     # Numbers the message may use: anything in the company data, the ICP or the lead.
     source_text = json.dumps([company, case["lead"], previous], ensure_ascii=False)
     checks = grade(
-        result.text, case=case, source_text=source_text, rationale=result.rationale, language=profile.language
+        text, case=case, source_text=source_text, rationale=result.rationale, language=profile.language
+    )
+    checks["fits_contract"] = len(result.text) <= mp.MAX_ASSISTED_TOTAL_CHARS and (
+        link is None or result.text.endswith(link)
     )
     passed = all(checks.values())
     report: dict[str, Any] = {
         "id": case["id"],
         "passed": passed,
         "failed_checks": [name for name, ok in checks.items() if not ok],
-        "chars": len(result.text),
-        "text": result.text,
+        "chars": len(text),
+        "text": text,
+        "rationale": result.rationale,
     }
     if os.environ.get("EVAL_JUDGE") == "1":
         data = (
@@ -225,7 +237,7 @@ async def run_case(case: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
             + json.dumps(case["lead"], ensure_ascii=False)
             + "\n</lead>"
         )
-        score = await _judge(ctx, result.text, data)
+        score = await _judge(ctx, text, data)
         average = (score.naturalness + score.relevance + score.dialect) / 3
         report["judge"] = score.model_dump() | {"average": round(average, 2)}
         report["passed"] = passed and average >= 3.5
