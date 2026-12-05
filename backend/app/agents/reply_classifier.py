@@ -3,10 +3,11 @@
 from pathlib import Path
 
 from app.agents.llm import ModelTier, llm_structured
+from app.agents.untrusted import wrap_untrusted
 from app.core.tracing import RunContext
 from app.schemas.agent_io import ReplyClassification
 
-PROMPT_VERSION = "reply_classifier@1"
+PROMPT_VERSION = "reply_classifier@2"
 SYSTEM = (Path(__file__).parent / "prompts" / "reply_classifier.md").read_text(encoding="utf-8")
 
 
@@ -26,8 +27,8 @@ async def classify_reply(
     )
     user = (
         f"Expected language: {language}\n"
-        f"Recent conversation:\n{history_lines or '(none)'}\n\n"
-        f"Latest inbound message:\n{inbound_text.strip()}"
+        f"Recent conversation:\n{wrap_untrusted('conversation', history_lines or '(none)')}\n\n"
+        f"Latest inbound message:\n{wrap_untrusted('lead_message', inbound_text.strip())}"
     )
     return await llm_structured(
         run,

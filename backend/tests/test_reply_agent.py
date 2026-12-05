@@ -75,4 +75,4 @@ async def test_draft_reply_keeps_the_stable_part_stable(monkeypatch: pytest.Monk
     assert "detected_intent: question" in call["user"]
     assert "detected_intent" not in call["cached_context"] and "ignore" not in call["cached_context"]
     assert "مصنع نور" in call["cached_context"]
-    assert reply_agent.PROMPT_VERSION == "reply_agent@2"
+    assert reply_agent.PROMPT_VERSION == "reply_agent@3"
