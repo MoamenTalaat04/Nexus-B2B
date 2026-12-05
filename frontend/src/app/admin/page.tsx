@@ -1,8 +1,5 @@
-export default function AdminDashboardPage() {
-  return (
-    <div className="space-y-1">
-      <h1 className="text-xl font-bold tracking-tight text-foreground">Admin Dashboard</h1>
-    </div>
-  );
-}
+import { AdminDashboard } from "@/features/admin/components/admin-dashboard";
 
+export default function AdminDashboardPage() {
+  return <AdminDashboard />;
+}
