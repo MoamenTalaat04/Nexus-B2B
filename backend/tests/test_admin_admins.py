@@ -5,9 +5,20 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api import auth as auth_api
 from app.models.moderation import ModerationAction
 from app.models.tenants import User
 from tests.test_moderation import as_user, make_user
+
+
+@pytest.fixture(autouse=True)
+def no_login_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests log in many times; the per-IP limit (real Redis) is tested elsewhere."""
+
+    async def allow(request: object) -> None:
+        return None
+
+    monkeypatch.setattr(auth_api, "_enforce_login_rate_limit", allow)
 
 
 async def create(client: AsyncClient, super_admin: User, email: str = "New.Admin@Example.com") -> dict:  # type: ignore[type-arg]

@@ -30,7 +30,7 @@ from app.core.security import (
 )
 from app.core.tenancy import get_settings_for
 from app.db import get_session
-from app.models.tenants import Tenant, User
+from app.models.tenants import ADMIN_ROLES, Tenant, User
 from app.schemas.auth import (
     AuthMeResponse,
     AuthMessageResponse,
@@ -207,7 +207,14 @@ async def login(
     email = body.email.strip().lower()
     user = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
 
-    if is_auth0_configured():
+    # NEXUS admins are created on our side (`app.cli.create_admin`, the Admins page), not in Auth0, so their
+    # local password counts first. If it does not match, Auth0 still decides (admins who sign in through it).
+    local_admin_ok = (
+        user is not None and user.role in ADMIN_ROLES and verify_password(body.password, user.password_hash)
+    )
+    if local_admin_ok:
+        pass
+    elif is_auth0_configured():
         await auth0_password_login(email=email, password=body.password)
         if user is None:
             # Auto-provision PostgreSQL tenant + user on first Auth0 login
@@ -226,9 +233,10 @@ async def login(
             biz_settings = await get_settings_for(session, tenant.id)
             biz_settings.company_name = tenant.name
             await session.commit()
-    else:
-        if user is None or not verify_password(body.password, user.password_hash):
-            raise AppError("invalid_credentials", "Invalid email or password.", status_code=401)
+    elif user is None or not verify_password(body.password, user.password_hash):
+        raise AppError("invalid_credentials", "Invalid email or password.", status_code=401)
+    if user is None:  # unreachable: every branch above either has a user or raised
+        raise AppError("invalid_credentials", "Invalid email or password.", status_code=401)
 
     tenant = (await session.execute(select(Tenant).where(Tenant.id == user.tenant_id))).scalar_one()
     if user.banned_at is not None or tenant.suspended_at is not None:
