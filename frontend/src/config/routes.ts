@@ -18,6 +18,7 @@ export const CUSTOMER_ROUTES = {
   activityDetail: (id: string) => `/activity/${id}`,
   reports: "/reports",
   support: "/support",
+  supportDetail: (id: string) => `/support/${id}`,
   settings: "/settings",
 } as const;
 
