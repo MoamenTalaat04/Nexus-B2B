@@ -122,5 +122,8 @@ Catches customers who try to misuse the AI agent and lets the NEXUS team act on 
   admin (a temporary password is shown once), reset a password, disable or re-enable. Super Admins are not
   managed there, only on the server with `create_admin --role super_admin --ask-password`. Tests:
   `tests/test_admin_admins.py`.
+- **Admin login with Auth0 on**: admins are created here, not in Auth0, so `POST /auth/login` checks an
+  admin's local password first; if it does not match, Auth0 decides as before. Customers always go through Auth0
+  when it is configured. Tests: `tests/test_admin_login.py`.
 - **Older data**: `uv run poe scan-abuse` reports, `--apply` flags; the user is guessed as the workspace owner.
 - Tests: `tests/test_moderation.py`.

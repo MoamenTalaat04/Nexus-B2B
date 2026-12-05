@@ -414,3 +414,11 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   resets passwords, disables and re-enables. Super Admins are only managed on the server.
 - Tests: `tests/test_admin_admins.py` (8), password rules in `tests/test_moderation.py`.
 - Not done: admins are not forced to change the temporary password on first login; no email invite.
+
+## admin-login · admins could not log in on the live server (Dec 5, Moamen Talaat)
+- Cause: production has Auth0 configured, and `POST /auth/login` then checked the password only with Auth0. Admins
+  made with `create_admin` or the Admins page exist only in our database, so Auth0 answered "invalid email or
+  password" even though the account and its password hash were there.
+- Fix: for `platform_admin` / `super_admin`, a matching local password logs in without asking Auth0; otherwise
+  Auth0 still decides (admins who sign in through Auth0 keep working). Customers are unchanged.
+- Tests: `tests/test_admin_login.py` (6) with Auth0 switched on.
