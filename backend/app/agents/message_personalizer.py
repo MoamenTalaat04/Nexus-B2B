@@ -8,9 +8,11 @@ us), effort low:
 The stable part (prompt + company profile + ICP [+ template body]) goes first; the lead, wrapped as
 untrusted <lead> data (plus, for a follow-up, the
 <previous_message> we sent), goes last. Code checks every answer: params (count, ≤ 60 chars, one line, no
-prices or links) and assisted text (≤ 400 chars, no prices). A bad answer is retried once with the problems
-listed; if still bad, safe generic wording is used, so outreach never stalls on the model.
-The assistant link line is always added by code.
+prices or links) and assisted text (fits the length budget, no prices). A bad answer is retried once with the
+problems listed; if still bad, safe generic wording is used, so outreach never stalls on the model.
+The assistant link line is always added by code. The whole message (text + link line) stays ≤ 500
+characters (CONTRACTS → AssistedMessage), so the text budget is what the link leaves, told to the model up
+front; the text is never cut mid-sentence and never loses its closing question.
 """
 
 import json
@@ -18,6 +20,7 @@ import re
 from pathlib import Path
 
 from app.agents.llm import ModelTier, llm_structured
+from app.agents.untrusted import wrap_untrusted
 from app.core.tracing import RunContext
 from app.models.enums import OutreachPurpose
 from app.models.leads import Lead
@@ -25,19 +28,26 @@ from app.models.messaging import MessageTemplate
 from app.schemas.agent_io import ICP, AssistedMessage, CompanyProfile, PersonalizedOpening
 from app.services.messaging import render_template
 
-PROMPT_VERSION = "message_personalizer@2"
+PROMPT_VERSION = "message_personalizer@3"
 SYSTEM = (Path(__file__).parent / "prompts" / "message_personalizer.md").read_text(encoding="utf-8")
 
 MAX_PARAM_CHARS = 60
-MAX_ASSISTED_TEXT_CHARS = 400  # the model's part; the link line comes on top
-MAX_ASSISTED_TOTAL_CHARS = 500
+MAX_ASSISTED_TEXT_CHARS = 400  # the model's part, at most; the link line comes on top
+MAX_ASSISTED_TOTAL_CHARS = 500  # CONTRACTS → AssistedMessage.text
+MIN_TEXT_BUDGET = 120
+MAX_SAFE_NAME_CHARS = 40
 INVITE_AR = "ولو حابب تشوف الكتالوج والأسعار، كلّم المساعد بتاعنا هنا:"
 INVITE_EN = "For our catalogue and prices, chat with our assistant here:"
 
 PRICE_RE = re.compile(
-    r"[\d٠-٩][\d٠-٩,.]*\s*(%|٪|جنيه|ج\.?م|egp|le\b|\$|usd)|خصم|تخفيض|عرض خاص|discount|\boff\b",
+    r"[\d٠-٩][\d٠-٩,.]*\s*"
+    r"(%|٪|ج\.?\s?م|ج\b|جنيه|جنية|جنيهات|egp|l\.?e\b|\$|usd|pounds?\b|percent|في\s?الم[يئ][ةه]|off\b)"
+    r"|خصم|تخفيض|تخفيضات|عرض\s+(خاص|مميز|حصري|لفترة)|عروض|بنص\s+(التمن|السعر)|نص\s+التمن"
+    r"|discount|half\s+price|\bsale\b",
     re.IGNORECASE,
 )
+LONG_NUMBER_RE = re.compile(r"[\d٠-٩][\d٠-٩\s-]{6,}")  # phone-like runs
+SENTENCE_RE = re.compile(r"[^.!؟?\n]+[.!؟?]*\s*")
 LINK_RE = re.compile(r"(https?://|www\.|wa\.me/)\S+", re.IGNORECASE)
 # Google Maps names often carry a branch, a slogan or a second language after a separator.
 NAME_SPLIT_RE = re.compile(r"\s+[-–—|/]\s+|\s*[|(\[]\s*")
@@ -53,6 +63,39 @@ def display_name(name: str) -> str:
     return first if len(first) >= 2 else name.strip()
 
 
+def safe_name(lead: Lead) -> str | None:
+    """`display_name` if it is safe to greet with in code-written text, else None (greet without a name).
+
+    The name comes from Google Maps and is untrusted: code-written fallback text never repeats a long name, a
+    name with a link, a price or a phone-like number in it.
+    """
+    name = display_name(lead.name)
+    if (
+        not name
+        or len(name) > MAX_SAFE_NAME_CHARS
+        or len(name.split()) > 5
+        or PRICE_RE.search(name)
+        or LINK_RE.search(name)
+        or LONG_NUMBER_RE.search(name)
+        or "<" in name
+        or ">" in name
+    ):
+        return None
+    return name
+
+
+def text_budget(assistant_link: str | None, language: str) -> int:
+    """How many characters the model's text may use so text + link line stays within the contract."""
+    if not assistant_link:
+        return MAX_ASSISTED_TEXT_CHARS
+    room = MAX_ASSISTED_TOTAL_CHARS - len(_link_line(assistant_link, language)) - 2
+    return max(min(room, MAX_ASSISTED_TEXT_CHARS), MIN_TEXT_BUDGET)
+
+
+def _link_line(assistant_link: str, language: str) -> str:
+    return f"{INVITE_AR if language.startswith('ar') else INVITE_EN}\n{assistant_link}"
+
+
 def lead_data(lead: Lead) -> str:
     """The lead as untrusted data. Phone numbers are deliberately left out."""
     data = {
@@ -65,7 +108,7 @@ def lead_data(lead: Lead) -> str:
         "reviews_count": lead.reviews_count,
         "website": lead.domain or lead.website,
     }
-    return "<lead>\n" + json.dumps({k: v for k, v in data.items() if v}, ensure_ascii=False) + "\n</lead>"
+    return wrap_untrusted("lead", json.dumps({k: v for k, v in data.items() if v}, ensure_ascii=False))
 
 
 def _context(profile: CompanyProfile, icp: ICP, template: MessageTemplate | None = None) -> str:
@@ -82,13 +125,21 @@ def _step_words(purpose: OutreachPurpose) -> str:
     return "follow-up" if purpose == OutreachPurpose.FOLLOWUP else "first touch"
 
 
-def _request(lead: Lead, task: str, purpose: OutreachPurpose, previous_message: str | None) -> str:
+def _request(
+    lead: Lead,
+    task: str,
+    purpose: OutreachPurpose,
+    previous_message: str | None,
+    max_chars: int | None = None,
+) -> str:
     """The per-request part: the lead, the earlier message (follow-ups only), then the task."""
     parts = [lead_data(lead)]
     if purpose == OutreachPurpose.FOLLOWUP and previous_message and previous_message.strip():
-        earlier = previous_message.strip()[:MAX_PREVIOUS_CHARS]
-        parts.append(f"<previous_message>\n{earlier}\n</previous_message>")
-    parts.append(f"Task: {task}\nStep: {_step_words(purpose)}")
+        parts.append(wrap_untrusted("previous_message", previous_message.strip()[:MAX_PREVIOUS_CHARS]))
+    task_lines = f"Task: {task}\nStep: {_step_words(purpose)}"
+    if max_chars is not None:
+        task_lines += f"\nMax length: {max_chars} characters"
+    parts.append(task_lines)
     return "\n\n".join(parts)
 
 
@@ -115,19 +166,19 @@ def fallback_params(lead: Lead, count: int) -> list[str]:
     """Safe generic params: the business name, then its area (Egyptian Arabic)."""
     area = lead.city or lead.governorate
     candidates = [
-        display_name(lead.name)[:MAX_PARAM_CHARS] or "حضرتك",
+        safe_name(lead) or "حضرتك",
         (f"محلكم في {area}" if area else "محلكم")[:MAX_PARAM_CHARS],
         (lead.category or "نشاطكم")[:MAX_PARAM_CHARS],
     ]
     return [candidates[i] if i < len(candidates) else candidates[0] for i in range(count)]
 
 
-def text_problems(text: str) -> list[str]:
+def text_problems(text: str, max_chars: int = MAX_ASSISTED_TEXT_CHARS) -> list[str]:
     problems: list[str] = []
     if not text.strip():
         problems.append("the message is empty")
-    if len(text) > MAX_ASSISTED_TEXT_CHARS:
-        problems.append(f"the message is longer than {MAX_ASSISTED_TEXT_CHARS} characters")
+    if len(text) > max_chars:
+        problems.append(f"the message is {len(text)} characters, longer than the {max_chars} allowed")
     if PRICE_RE.search(text):
         problems.append("the message mentions a price or discount")
     return problems
@@ -139,12 +190,58 @@ def _clean_text(text: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def _fit(text: str, limit: int) -> str:
+    """`text` within `limit`, by whole sentences: the opening ones that fit, plus the closing question.
+
+    Never cuts in the middle of a word; a closing question is kept and the middle sentences go first.
+    """
+    if len(text) <= limit:
+        return text
+    sentences = [s.strip() for s in SENTENCE_RE.findall(text) if s.strip()]
+    tail = sentences.pop() if sentences and sentences[-1].endswith(("؟", "?")) else ""
+    kept: list[str] = []
+    for sentence in sentences:
+        if len(" ".join([*kept, sentence, tail])) > limit:
+            break
+        kept.append(sentence)
+    fitted = " ".join([*kept, tail]).strip()
+    if fitted and len(fitted) <= limit:
+        return fitted
+    head = text[:limit]
+    return head[: head.rfind(" ")] if head.rfind(" ") > 0 else head
+
+
 def _with_link(text: str, assistant_link: str | None, language: str) -> str:
     if not assistant_link:
-        return text[:MAX_ASSISTED_TOTAL_CHARS]
-    line = f"{INVITE_AR if language.startswith('ar') else INVITE_EN}\n{assistant_link}"
-    room = MAX_ASSISTED_TOTAL_CHARS - len(line) - 2
-    return f"{text[: max(room, 0)].rstrip()}\n\n{line}"
+        return _fit(text, MAX_ASSISTED_TOTAL_CHARS)
+    line = _link_line(assistant_link, language)
+    return f"{_fit(text, text_budget(assistant_link, language))}\n\n{line}"
+
+
+def fallback_text(profile: CompanyProfile, lead: Lead, max_chars: int) -> str:
+    """Safe code-written wording: greeting, company, its one-liner if it fits, and an easy question."""
+    english = profile.language.startswith("en")
+    name = safe_name(lead)
+    if english:
+        greeting = (
+            f"Hello {name}, this is {profile.company_name}."
+            if name
+            else (f"Hello, this is {profile.company_name}.")
+        )
+        question = "Would you like more details?"
+    else:
+        greeting = (
+            f"أهلاً {name}، معاك {profile.company_name}."
+            if name
+            else (f"أهلاً بحضرتك، معاك {profile.company_name}.")
+        )
+        question = "تحب أبعتلك تفاصيل أكتر؟"
+    one_liner = _clean_text(profile.one_liner)
+    full = f"{greeting} {one_liner} {question}" if one_liner else f"{greeting} {question}"
+    if len(full) <= max_chars and not text_problems(full, max_chars):
+        return full
+    short = f"{greeting} {question}"
+    return short if len(short) <= max_chars else question
 
 
 def _retry_note(problems: list[str]) -> str:
@@ -215,7 +312,8 @@ async def write_assisted(
     previous_message: str | None = None,
 ) -> AssistedMessage:
     """A short message the owner sends personally; ends with the assistant link line when there is one."""
-    user = _request(lead, "assisted message", step_purpose, previous_message)
+    budget = text_budget(assistant_link, profile.language)
+    user = _request(lead, "assisted message", step_purpose, previous_message, max_chars=budget)
     context = _context(profile, icp)
     problems: list[str] = []
     for attempt in (1, 2):
@@ -231,22 +329,12 @@ async def write_assisted(
             lead_id=lead.id,
         )
         text = _clean_text(result.text)
-        problems = text_problems(text)
+        problems = text_problems(text, budget)
         if not problems:
             return AssistedMessage(
                 text=_with_link(text, assistant_link, profile.language), rationale=result.rationale
             )
-    if profile.language.startswith("en"):
-        text = (
-            f"Hello {display_name(lead.name)}, this is {profile.company_name}. {profile.one_liner} "
-            "Would you like more details?"
-        )
-    else:
-        text = (
-            f"أهلاً {display_name(lead.name)}، معاك {profile.company_name}. {profile.one_liner} "
-            "تحب أبعتلك تفاصيل أكتر؟"
-        )
     return AssistedMessage(
-        text=_with_link(_clean_text(text)[:MAX_ASSISTED_TEXT_CHARS], assistant_link, profile.language),
+        text=_with_link(fallback_text(profile, lead, budget), assistant_link, profile.language),
         rationale="Generic wording: the AI's message broke the rules (" + "; ".join(problems) + ").",
     )

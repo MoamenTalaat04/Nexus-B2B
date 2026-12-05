@@ -390,9 +390,10 @@ async def simulate_inbound_reply(
         )
     await session.commit()
     await session.refresh(inbound_msg)
+    inbound_id = inbound_msg.id  # read now: a failed pipeline rolls back and expires ORM objects
 
-    pipeline_result = await process_inbound_message(inbound_msg.id)
-    return SimulateInboundOut(inbound_message_id=inbound_msg.id, pipeline=pipeline_result)
+    pipeline_result = await process_inbound_message(inbound_id)
+    return SimulateInboundOut(inbound_message_id=inbound_id, pipeline=pipeline_result)
 
 
 class OutreachTickOut(BaseModel):

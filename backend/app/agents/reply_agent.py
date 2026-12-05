@@ -13,22 +13,19 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.agents.llm import LLMProviderError, ModelTier, ToolSpec, llm_structured, llm_tool_loop
+from app.agents.untrusted import wrap_untrusted
 from app.core.tracing import RunContext
 from app.models.tenants import BusinessSettings
 from app.schemas.agent_io import ReplyClassification
 
-PROMPT_VERSION = "reply_agent@2"
+PROMPT_VERSION = "reply_agent@3"
 SYSTEM = (Path(__file__).parent / "prompts" / "reply_agent.md").read_text(encoding="utf-8")
+
+__all__ = ["DraftedReply", "build_conversation", "draft_reply", "wrap_untrusted"]
 
 
 class DraftedReply(BaseModel):
     reply_text: str = Field(min_length=2, max_length=1500)
-
-
-def wrap_untrusted(tag: str, text: str) -> str:
-    """Wrap untrusted text in <tag>…</tag>; a closing tag inside the text cannot end the block early."""
-    safe = text.replace(f"</{tag}>", f"</ {tag}>")
-    return f"<{tag}>\n{safe}\n</{tag}>"
 
 
 def build_conversation(recent_messages: list[dict[str, str]], request_note: str) -> list[dict[str, str]]:

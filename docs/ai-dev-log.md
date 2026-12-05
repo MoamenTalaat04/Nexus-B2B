@@ -351,3 +351,20 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - Tests: `tests/test_reply_agent.py`, `tests/test_evals_message_quality.py`, follow-up / display-name tests in
   `tests/test_outreach.py`; updated mock fixture `message_personalizer.assisted.json`.
 - Not done: a live eval run comparing @1 and @2 (needs a real `LLM_API_KEY`; costs money).
+
+## messages · message safety fixes after adversarial testing (Dec 5, Moamen Talaat)
+- Tested the @2 prompts live with Gemini (and attacks on the website): SQL text, a fake discount approval, prompt
+  leaks, a hostile Google Maps name. Found and fixed:
+  - Assisted messages could exceed the 500-character contract (the assistant link is ~230 chars): the model now
+    gets its real budget, long text is retried, `_fit()` trims whole sentences and keeps the closing question.
+  - The fallback repeated hostile lead names: `safe_name()` drops names with prices, links, phone numbers or tags.
+  - `PRICE_RE` missed Arabic/English price and offer wording; untrusted text could close its own tag
+    (`wrap_untrusted()` in `app/agents/untrusted.py`).
+  - Reply agent prompt had playbooks for intents it never sees (`reply_agent@3`).
+  - An LLM failure in the inbound job gave a 500 and left the lead unanswered silently: it now rolls back, retries
+    in the worker, or notifies the owner (`run_failed`).
+  - The classifier paused the agent when asked "are you a bot?" (`reply_classifier@2`); it also wraps lead text.
+- Tests: `tests/test_message_safety.py`, `tests/test_inbound_failures.py`; eval cases added to
+  `message_quality.jsonl` and `reply_classification.jsonl`.
+- Not done: a full live eval comparison of old and new prompts (the free SMART-model quota ran out; live checks
+  used the FAST model in the SMART slot).
