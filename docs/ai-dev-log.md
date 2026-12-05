@@ -382,3 +382,24 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   paused for that lead and the owner is notified (`wants_management`). Our customer is not flagged for a lead's text.
 - `poe create-admin`, `poe scan-abuse`. Tests: `tests/test_moderation.py` (26), `tests/test_lead_manipulation.py` (7).
 - Not done: detection on CSV/knowledge uploads and manual messages; email notice to a banned user.
+
+## channels · WhatsApp QR code sometimes did not appear (Dec 5, Moamen Talaat)
+- Reproduced against a local fake WAHA gateway (session lifecycle, 422 on duplicate create, QR rotation, FAILED
+  after unscanned codes). Root causes:
+  - Two first polls at once (React StrictMode mounts the effect twice in dev; a refresh or a second tab does the
+    same) both got 404 and both created the session; the loser got WAHA's 422 "already exists", which the route
+    reported as "WAHA gateway unreachable" with `waha_available=false`, and the UI stopped polling. Which response
+    the UI kept was a coin toss, hence "sometimes".
+  - When nobody scanned in time WAHA marked the session `FAILED`; the backend never restarted it, the UI stopped
+    polling, and "Try again" got `FAILED` again forever.
+  - While the QR rotated the image could be momentarily missing, so the code vanished; a slow gateway gave a 15 s
+    wait and then a blank error (`str(ReadTimeout)` is empty); a hung request left a spinner forever.
+- Fix: `WhatsAppQRAdapter.get_session_state()` re-reads the session after a create conflict, restarts `FAILED`
+  sessions (stop + start fallback), tolerates "already started", and returns no image (not an error) while the
+  next QR is drawn. The route maps network errors and gateway HTTP errors to clear messages (no internal URLs).
+  `WhatsAppQrLink` keeps polling through STARTING/FAILED, retries up to 3 network/5xx errors quietly, aborts a
+  request after 30 s, keeps the old QR dimmed while the next one loads, says when no QR came for 45 s, and always
+  shows the reason plus Try again when the code cannot be created.
+- Tests: `backend/tests/test_whatsapp_qr.py` (12), `frontend/src/features/settings/components/whatsapp-qr-link.test.tsx`
+  (8). 6 backend and 7 frontend tests fail on the old code.
+- Not done: a check against a real WAHA container and a phone; the browser check of the new UI states.

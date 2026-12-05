@@ -15,6 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -343,13 +344,32 @@ async def whatsapp_qr_status(
 
     session_name = f"tenant_{str(user.tenant_id).replace('-', '')}"
     adapter = WhatsAppQRAdapter(session_name=session_name)
+    # The adapter creates/starts/restarts the session as needed (see get_session_state). Errors become a clear
+    # message for the UI, which then shows it with a Retry button; full details stay in the server log.
     try:
         state = await adapter.get_session_state()
-    except Exception as exc:
+    except httpx.TransportError as exc:
+        # Connection refused, DNS, or a timeout (str() of a timeout is empty, so name the error type).
+        logger.warning("WAHA unreachable for tenant %s: %s", user.tenant_id, type(exc).__name__)
         return WhatsAppQROut(
             status="UNAVAILABLE",
             waha_available=False,
-            error=f"WAHA gateway unreachable: {exc}",
+            error=f"The WhatsApp gateway did not respond ({type(exc).__name__}). Try again in a minute.",
+        )
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        logger.warning("WAHA answered HTTP %s for tenant %s", code, user.tenant_id)
+        return WhatsAppQROut(
+            status="UNAVAILABLE",
+            waha_available=False,
+            error=f"The WhatsApp gateway could not create the QR code (HTTP {code}). Try again.",
+        )
+    except Exception:
+        logger.exception("WhatsApp QR session check failed for tenant %s", user.tenant_id)
+        return WhatsAppQROut(
+            status="UNAVAILABLE",
+            waha_available=False,
+            error="Could not create the QR code. Try again.",
         )
 
     if state["status"] == "WORKING":
