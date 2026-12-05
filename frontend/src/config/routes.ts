@@ -33,6 +33,8 @@ export const ADMIN_ROUTES = {
   support: "/admin/support",
   supportDetail: (id: string) => `/admin/support/${id}`,
   security: "/admin/security",
+  moderation: "/admin/moderation",
+  moderationDetail: (id: string) => `/admin/moderation/${id}`,
 } as const;
 
 export const CUSTOMER_ROLES: UserRole[] = ["tenant_owner", "tenant_member"];

@@ -6,10 +6,10 @@ P0-2 owns this file and added `users` (migration 0006).
 """
 
 import uuid
-from datetime import time
+from datetime import datetime, time
 from typing import Any
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Integer, Text, Time, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, Text, Time, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,9 +26,14 @@ class Tenant(UUIDPkMixin, TimestampMixin, Base):
     __tablename__ = "tenants"
 
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    # Set by a super admin (moderation): every user of the workspace is blocked and the agent stops.
+    suspended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    suspended_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
-USER_ROLES = ("owner", "member")
+# platform_admin / super_admin are NEXUS staff (migration 0009); they live in the "NEXUS Platform" tenant.
+USER_ROLES = ("owner", "member", "platform_admin", "super_admin")
+ADMIN_ROLES = ("platform_admin", "super_admin")
 
 
 class User(UUIDPkMixin, TimestampMixin, TenantMixin, Base):
@@ -44,6 +49,9 @@ class User(UUIDPkMixin, TimestampMixin, TenantMixin, Base):
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     full_name: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     role: Mapped[str] = mapped_column(Text, nullable=False, server_default="owner")
+    # Set by a platform admin (moderation): the user cannot log in or call the API.
+    banned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    banned_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class BusinessSettings(UUIDPkMixin, TimestampMixin, Base):

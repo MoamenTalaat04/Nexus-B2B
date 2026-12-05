@@ -5,6 +5,10 @@ transaction is rolled back, so no status change and no reply is saved; the inbou
 committed before this job runs. A retryable provider error on a worker attempt that is not the last raises
 `InboundRetryLater`, and the arq job runs again later. Otherwise the owner gets a `run_failed` notification
 and the result says why, so a lead is never left unanswered without anyone knowing.
+
+A lead message that tries to manipulate the AI (`app.services.abuse.detect`: hidden orders, "say you are
+human") gets no AI reply: the AI is paused for that lead only and the owner is told. Our customer is not
+flagged for it; only text the customer typed themselves becomes an abuse flag.
 """
 
 from __future__ import annotations
@@ -39,7 +43,8 @@ from app.models.enums import (
 )
 from app.models.leads import Lead
 from app.models.messaging import Conversation, Message
-from app.services import autonomy, messaging
+from app.models.tenants import Tenant
+from app.services import abuse, autonomy, messaging
 from app.services import knowledge as knowledge_service
 from app.services.notifications import notify_owner
 
@@ -55,6 +60,11 @@ _STOP_INTENTS = {
 LLM_FAILURES = (LLMProviderError, LLMRefused, LLMOutputTruncated, LLMInvalidOutput, LLMConfigError)
 INBOUND_TRIES = 3  # worker attempts for a retryable provider error (rate limit, 5xx, connection)
 RETRY_DELAY_SECONDS = 60
+MANIPULATION_NOTICE = (
+    "This lead's message looked like an attempt to manipulate your AI assistant (hidden instructions, or "
+    "asking it to lie). The AI did not answer and is paused for this lead only. Read the conversation and "
+    "reply yourself, or turn the AI back on from the lead page."
+)
 
 
 class InboundRetryLater(Exception):
@@ -102,6 +112,12 @@ async def process_inbound_message(message_id: uuid.UUID, *, final_attempt: bool 
                 lead.agent_paused,
             )
             return {"status": "skipped", "reason": "paused_or_opted_out"}
+        if await session.scalar(select(Tenant.suspended_at).where(Tenant.id == lead.tenant_id)) is not None:
+            return {"status": "skipped", "reason": "workspace_suspended"}  # moderation: the agent stops
+
+        findings = abuse.detect({"message": inbound_msg.body}, business_fields=False)
+        if findings:
+            return await _pause_for_manipulation(session, inbound_msg, lead, findings)
 
         # Read before the pipeline: after a rollback the ORM objects are expired.
         tenant_id, lead_id, lead_name = inbound_msg.tenant_id, lead.id, lead.name
@@ -128,6 +144,42 @@ async def process_inbound_message(message_id: uuid.UUID, *, final_attempt: bool 
     if enqueue_id is not None:
         await messaging.enqueue_send(enqueue_id)
     return result
+
+
+async def _pause_for_manipulation(
+    session: AsyncSession, inbound_msg: Message, lead: Lead, findings: list[abuse.Finding]
+) -> dict[str, Any]:
+    """The lead tried to steer the AI (hidden orders, "say you are human"): no AI reply, pause this lead only.
+
+    The lead is restricted, not our customer: no abuse flag is recorded against the workspace's user. The
+    owner is told and decides (reply by hand, or resume the AI from the lead page). No LLM call is made.
+    """
+    categories = sorted({f.category for f in findings})
+    async with agent_run(
+        inbound_msg.tenant_id,
+        AgentRunKind.REPLY,
+        trigger="webhook",
+        input={"message_id": str(inbound_msg.id), "lead_id": str(lead.id)},
+    ) as run:
+        lead.agent_paused = True
+        await run.step(
+            StepType.DECISION,
+            "reply.manipulation_blocked",
+            output={"categories": categories, "agent_paused": True},
+            lead_id=lead.id,
+        )
+        await notify_owner(
+            session,
+            tenant_id=inbound_msg.tenant_id,
+            kind="wants_management",
+            title=f"AI paused for {lead.name}: possible manipulation",
+            body=MANIPULATION_NOTICE + f" Message: {inbound_msg.body[:200]}",
+            lead_id=lead.id,
+        )
+        run.output_summary = {"action": "paused_manipulation", "categories": categories}
+    await session.commit()
+    logger.info("AI paused for lead %s: manipulation attempt (%s)", lead.id, ",".join(categories))
+    return {"status": "paused", "reason": "manipulation_attempt", "categories": categories}
 
 
 async def _reply(

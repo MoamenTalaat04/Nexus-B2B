@@ -368,3 +368,17 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   `message_quality.jsonl` and `reply_classification.jsonl`.
 - Not done: a full live eval comparison of old and new prompts (the free SMART-model quota ran out; live checks
   used the FAST model in the SMART slot).
+
+## moderation · abuse flags, warnings, bans, admin roles (Dec 5, Moamen Talaat)
+- Contract change (own `contract:` commit): `abuse_flags`, `moderation_actions`, `users.banned_at/_reason`,
+  `tenants.suspended_at/_reason`, notification kind `admin_message`, `/admin/moderation/*` routes (migration 0015).
+- `app/services/abuse.py` flags prompt injection, deception, fake discounts and links typed by customers (lead
+  create, simulated replies). Admin page `/admin/moderation` with flag detail, warn, ban, dismiss; Super Admin also
+  unbans, suspends workspaces and reads the audit log.
+- Security fix: `/admin/llm-providers` and `/admin/search-sources` trusted an `X-Admin-Role` header from the client,
+  so any logged-in user could act as Super Admin. They now use the role from the database.
+- `get_current_user` and login refuse banned users and suspended workspaces; the inbound job skips suspended ones.
+- Leads who try to manipulate the AI over WhatsApp (hidden orders, "say you are human") get no AI reply: the AI is
+  paused for that lead and the owner is notified (`wants_management`). Our customer is not flagged for a lead's text.
+- `poe create-admin`, `poe scan-abuse`. Tests: `tests/test_moderation.py` (26), `tests/test_lead_manipulation.py` (7).
+- Not done: detection on CSV/knowledge uploads and manual messages; email notice to a banned user.

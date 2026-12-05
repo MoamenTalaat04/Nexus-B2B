@@ -4,13 +4,14 @@ import time
 import uuid
 
 import httpx
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.crypto import CryptoError
 from app.core.errors import AppError
+from app.core.security import require_super_admin
 from app.db import get_session
 from app.models.llm_provider import LlmProviderConfig
 from app.schemas.admin_llm import (
@@ -26,9 +27,9 @@ from app.services.llm_registry import decrypt_api_key, encrypt_api_key, mask_api
 router = APIRouter(prefix="/admin/llm-providers", tags=["admin-llm"])
 
 
-def _require_super_admin(x_admin_role: str | None = Header(default=None, alias="X-Admin-Role")) -> None:
-    if x_admin_role != "super_admin":
-        raise AppError("forbidden", "Super Admin access required.", status_code=403)
+# The role comes from the logged-in user in the database. (It used to come from an X-Admin-Role header that
+# any client could send.)
+_require_super_admin = require_super_admin
 
 
 def _to_out(row: LlmProviderConfig) -> LlmProviderOut:

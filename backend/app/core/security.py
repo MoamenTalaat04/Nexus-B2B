@@ -9,10 +9,14 @@ import httpx
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import Request, Response
+from fastapi import Depends, Request, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.errors import AppError
+from app.db import get_session
+from app.models.tenants import ADMIN_ROLES, Tenant, User
 
 COOKIE_NAME = "access_token"
 JWT_ALGORITHM = "HS256"
@@ -85,8 +89,7 @@ def clear_auth_cookie(response: Response) -> None:
     )
 
 
-async def get_current_user(request: Request) -> CurrentUser:
-    """FastAPI dependency: the user from the access_token cookie, or a 401 in the contract's error shape."""
+def _user_from_token(request: Request) -> CurrentUser:
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise _unauthorized()
@@ -99,6 +102,58 @@ async def get_current_user(request: Request) -> CurrentUser:
         )
     except (jwt.PyJWTError, KeyError, ValueError) as exc:
         raise _unauthorized("Invalid or expired session") from exc
+
+
+def blocked_error(*, banned: bool) -> AppError:
+    """403 for a banned user or a suspended workspace (moderation)."""
+    if banned:
+        return AppError(
+            "account_banned",
+            "This account has been suspended by the NEXUS team. Contact support for help.",
+            status_code=403,
+        )
+    return AppError(
+        "workspace_suspended",
+        "This workspace has been suspended by the NEXUS team. Contact support for help.",
+        status_code=403,
+    )
+
+
+async def get_current_user(request: Request, session: AsyncSession = Depends(get_session)) -> CurrentUser:
+    """FastAPI dependency: the user from the access_token cookie, or a 401 in the contract's error shape.
+
+    A banned user or a suspended workspace gets a 403 even with a valid token (moderation).
+    """
+    current = _user_from_token(request)
+    banned_at = await session.scalar(select(User.banned_at).where(User.id == current.user_id))
+    if banned_at is not None:
+        raise blocked_error(banned=True)
+    suspended_at = await session.scalar(select(Tenant.suspended_at).where(Tenant.id == current.tenant_id))
+    if suspended_at is not None:
+        raise blocked_error(banned=False)
+    return current
+
+
+async def _admin_from_db(current: CurrentUser, session: AsyncSession, roles: tuple[str, ...]) -> CurrentUser:
+    """The role is read from the database, never from the token or a request header."""
+    role = await session.scalar(select(User.role).where(User.id == current.user_id))
+    if role not in roles:
+        raise AppError("forbidden", "Platform admin access required.", status_code=403)
+    return CurrentUser(user_id=current.user_id, tenant_id=current.tenant_id, role=role)
+
+
+async def require_admin(
+    current: CurrentUser = Depends(get_current_user), session: AsyncSession = Depends(get_session)
+) -> CurrentUser:
+    """FastAPI dependency: a platform_admin or super_admin."""
+    return await _admin_from_db(current, session, ADMIN_ROLES)
+
+
+async def require_super_admin(
+    current: CurrentUser = Depends(get_current_user), session: AsyncSession = Depends(get_session)
+) -> CurrentUser:
+    """FastAPI dependency: a super_admin only."""
+    return await _admin_from_db(current, session, ("super_admin",))
 
 
 def is_auth0_configured() -> bool:
