@@ -13,6 +13,7 @@ from app.models.moderation import AbuseFlag, ModerationAction
 from app.models.notifications import LearnedInsight, Notification
 from app.models.runs import AgentRun, AgentStep
 from app.models.search_source import SearchSourceConfig
+from app.models.support import SupportMessage, SupportTicket
 from app.models.tenants import BusinessSettings, Tenant, User
 
 __all__ = [
@@ -39,6 +40,8 @@ __all__ = [
     "Notification",
     "SearchQuery",
     "SearchSourceConfig",
+    "SupportMessage",
+    "SupportTicket",
     "Tenant",
     "TenantMixin",
     "TimestampMixin",

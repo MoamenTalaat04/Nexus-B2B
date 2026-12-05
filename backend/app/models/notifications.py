@@ -23,6 +23,7 @@ NOTIFICATION_KINDS = (
     "channel_error",
     "run_failed",
     "admin_message",  # a warning from the NEXUS team (moderation)
+    "support_reply",  # an admin answered one of the workspace's support tickets
 )
 
 
