@@ -448,3 +448,8 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   setup, leads by status, flags, admin history, suspend / restore for Super Admins (existing moderation routes).
 - Tests: `tests/test_admin_customers.py` (7).
 - Not done: plans / billing per customer (no plan data in the backend yet); CSV export.
+
+## favicon · light browser-tab icon (Dec 6, Moamen Talaat)
+- `frontend/src/app/icon.png` (512) and `apple-icon.png` (180) now show the green NEXUS mark on a white rounded
+  square (thin light-green edge) instead of the dark square, matching the light theme. Drawn from
+  `src/assets/nexus-mark.png`; no code change.
