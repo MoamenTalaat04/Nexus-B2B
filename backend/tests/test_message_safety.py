@@ -229,3 +229,9 @@ async def test_the_model_is_told_about_the_added_invite_line(monkeypatch: pytest
     users = model_answers(monkeypatch, "أهلاً بحضرتك، إحنا مصنع نور. تحب أبعتلك الصور؟")
     await write(make_lead(), link=None)
     assert mp.INVITE_AR not in users[0]
+
+
+@pytest.mark.parametrize("number", ["01227098505", "+20 122 709 8505", "201227098505", "+201227098505"])
+def test_wa_links_always_use_the_international_number(number: str) -> None:
+    # A QR-linked number typed on the Channels page is often local ("012…"); wa.me rejects it without the 20.
+    assert build_wa_link(number, "أهلاً").startswith("https://wa.me/201227098505?text=")

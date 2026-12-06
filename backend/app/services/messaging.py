@@ -421,8 +421,12 @@ async def mark_sent_manually(
 
 
 def build_wa_link(phone_e164: str, text: str) -> str:
-    """https://wa.me/<digits>?text=<url-encoded text>. The caller passes the demo target in demo mode."""
-    digits = "".join(ch for ch in phone_e164 if ch.isdigit())
+    """https://wa.me/<digits>?text=<url-encoded text>. The caller passes the demo target in demo mode.
+
+    wa.me needs the international number: a local Egyptian spelling ("01227098505", typed on Channels)
+    becomes 201227098505, or the link opens "phone number shared via url is invalid".
+    """
+    digits = "".join(ch for ch in (normalize_eg_phone(phone_e164) or phone_e164) if ch.isdigit())
     return f"https://wa.me/{digits}?text={quote(text)}"
 
 
