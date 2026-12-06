@@ -24,6 +24,13 @@ SESSION_URL = f"{WAHA}/api/sessions/{NAME}"
 PNG = b"\x89PNG\r\n\x1a\nfake"
 
 
+@pytest.fixture(autouse=True)
+def _fresh_config_cooldown() -> None:
+    from app.adapters.channels import waha as waha_module
+
+    waha_module._config_updated_at.clear()
+
+
 def adapter() -> WhatsAppQRAdapter:
     return WhatsAppQRAdapter(session_name=NAME, base_url=WAHA, api_key="")
 
@@ -323,3 +330,57 @@ async def test_waha_webhook_accepts_the_token(client: AsyncClient) -> None:
 
     assert res.status_code == 200
     assert res.json() == {"ok": True, "unknown_session": "tenant_nobody"}
+
+
+@respx.mock
+async def test_webhook_with_hidden_header_values_counts_as_ours() -> None:
+    # WAHA may hide header values when it answers; the URL and event are enough, so no restart.
+    from app.core.waha_webhook import waha_webhook_url
+
+    hook = {
+        "url": waha_webhook_url(),
+        "events": ["message"],
+        "customHeaders": [{"name": "X", "value": "***"}],
+    }
+    respx.get(SESSION_URL).mock(
+        return_value=httpx.Response(
+            200, json={"name": NAME, "status": "SCAN_QR_CODE", "config": {"webhooks": [hook]}}
+        )
+    )
+    respx.get(f"{WAHA}/api/{NAME}/auth/qr").mock(return_value=httpx.Response(200, content=PNG))
+    update = respx.put(SESSION_URL).mock(return_value=httpx.Response(200, json={}))
+
+    state = await adapter().get_session_state()
+
+    assert not update.called
+    assert state["qr_data_url"] is not None
+
+
+@respx.mock
+async def test_config_update_happens_once_not_on_every_poll() -> None:
+    # Each update restarts the session (a new QR). Even if WAHA keeps reporting no webhook, the QR being
+    # scanned must not be killed every few seconds.
+    respx.get(SESSION_URL).mock(
+        return_value=httpx.Response(200, json={"name": NAME, "status": "SCAN_QR_CODE", "config": {}})
+    )
+    respx.get(f"{WAHA}/api/{NAME}/auth/qr").mock(return_value=httpx.Response(200, content=PNG))
+    update = respx.put(SESSION_URL).mock(return_value=httpx.Response(200, json={}))
+
+    first = await adapter().get_session_state()
+    second = await adapter().get_session_state()
+    third = await adapter().get_session_state()
+
+    assert update.call_count == 1
+    assert first["status"] == "STARTING"
+    assert second["status"] == third["status"] == "SCAN_QR_CODE"
+
+
+@respx.mock
+async def test_unlink_logs_out_and_deletes_the_session() -> None:
+    logout = respx.post(f"{SESSION_URL}/logout").mock(return_value=httpx.Response(201, json={}))
+    delete = respx.delete(SESSION_URL).mock(return_value=httpx.Response(200, json={}))
+
+    await adapter().logout_session()
+
+    assert logout.called
+    assert delete.called

@@ -28,6 +28,9 @@ x-backend: &backend
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-app}
     REDIS_URL: redis://redis:6379/0
     WAHA_BASE_URL: ${WAHA_DOCKER_URL:-http://host.docker.internal:3005}
+    # Where WAHA (on the host network) posts incoming WhatsApp messages: the API's port on the host. The public
+    # https URL is not used because the server may not reach its own public address from the inside.
+    WAHA_WEBHOOK_URL: ${WAHA_WEBHOOK_URL:-http://127.0.0.1:8000/api/v1/webhooks/whatsapp/waha}
     UPLOAD_DIR: ./data/uploads
   volumes:
     - ${NEXUS_DATA_DIR:-/var/lib/nexus}/uploads:/app/data/uploads
