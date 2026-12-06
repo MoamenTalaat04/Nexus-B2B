@@ -466,3 +466,17 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   401/404/opted-out/no-ICP, and QR-linked direct send vs assisted.
 - Not done: the automatic outreach tick still only messages `enriched` / `contacted` / `later` leads; a hand-added
   lead still has to be qualified first to enter the sequence.
+
+## message-wording · personalizer @4 (Dec 6, Moamen Talaat)
+- A live "Write with AI" draft read "إحنا Moamen Talaat Workspace، بنوفر تشكيلة Zara … تكامل API للمخزون. بنوصل سريع
+  للإسكندرية. تحب نبعتلك كتالوج المنتجات؟" followed by the code's "ولو حابب تشوف الكتالوج والأسعار…" line: a
+  placeholder company name, another company's brand, software words, an unsupported delivery promise and a doubled
+  catalogue offer.
+- Prompt `message_personalizer@4`: no software words, no other brands unless the company is an authorised seller,
+  no delivery promises beyond the profile's exact words, no hook borrowed from the ICP when the lead has none, no
+  placeholder name; the request now tells the model the invite line will follow. `JARGON_RE` retries a message
+  with software words; `public_company_name()` hides "<name> Workspace". New invite line asks about prices/details.
+- Eval `message_quality`: 3 new cases (company `fashion_placeholder`) and checks `no_jargon`, `no_placeholder_name`.
+  Live run: 18/18. Tests: 7 new in `tests/test_message_safety.py`.
+- Not done: the company name still has to be set by the owner (Settings / ICP); the free model still makes the odd
+  spelling slip, so the page keeps telling the owner to check the text before sending.

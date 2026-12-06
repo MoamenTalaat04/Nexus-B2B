@@ -95,6 +95,35 @@ COMPANIES: dict[str, dict[str, Any]] = {
             "language": "ar-EG",
         },
     },
+    # A real profile in software terms, with the sign-up default name and a brand the company does not own.
+    "fashion_placeholder": {
+        "profile": {
+            "company_name": "Moamen Talaat Workspace",
+            "one_liner": (
+                "مورّد ملابس جاهزة رجالي وحريمي وأطفال بتشكيلة Zara، مع تحديث أسبوعي وتكامل API للمخزون."
+            ),
+            "products": [
+                {"name": "ملابس جاهزة", "description": "رجالي وحريمي وأطفال، موديلات جديدة كل أسبوع"}
+            ],
+            "differentiators": ["تحديث أسبوعي للتشكيلة", "تكامل API للمخزون", "شحن للإسكندرية"],
+            "target_customer_summary": "محلات الملابس في الإسكندرية",
+            "language": "ar-EG",
+        },
+        "icp": {
+            "summary": "محلات ملابس جاهزة صغيرة ومتوسطة في الإسكندرية",
+            "target_business_types": ["محل ملابس", "clothing store"],
+            "include_keywords": ["ملابس", "أزياء"],
+            "exclude_keywords": [],
+            "regions": [_REGION_ALEX],
+            "must_have": ["محل تجزئة"],
+            "nice_to_have": [],
+            "disqualifiers": ["مصنع منافس"],
+            "value_proposition": "تشكيلة Zara جاهزة بتتحدث كل أسبوع مع تكامل API للمخزون.",
+            "pain_points": ["تجديد الموديلات بسرعة", "متابعة المخزون"],
+            "outreach_angle": "المحل يلاقي موديلات جديدة كل أسبوع من غير مجهود.",
+            "language": "ar-EG",
+        },
+    },
     "coffee": {
         "profile": {
             "company_name": "Bean Lab Roastery",
@@ -164,6 +193,8 @@ def grade(
         "no_rating_praise": not any(w in lowered for w in RATING_WORDS),
         "clean_name": raw_name == clean_name or raw_name not in text,
         "not_fallback": not rationale.startswith("Generic wording"),
+        "no_jargon": not mp.JARGON_RE.search(text),
+        "no_placeholder_name": "workspace" not in lowered,
     }
     if language.startswith("ar"):
         checks["not_formal_arabic"] = not any(p in text for p in FORMAL_ARABIC)

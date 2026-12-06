@@ -490,7 +490,7 @@ def test_display_name_cleans_google_maps_names() -> None:
     assert mp.display_name("The Daily Cup | Specialty Coffee") == "The Daily Cup"
     assert mp.display_name("A-B Store") == "A-B Store"  # a hyphen inside a word is not a separator
     assert mp.display_name("محل نونو") == "محل نونو"
-    assert mp.PROMPT_VERSION == "message_personalizer@3"
+    assert mp.PROMPT_VERSION == "message_personalizer@4"
 
 
 async def test_followup_is_written_with_the_earlier_message(
