@@ -19,6 +19,7 @@ One OUTREACH_TICK agent_run per tenant per tick, only when there is work.
 """
 
 import logging
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -78,7 +79,9 @@ class TickResult:
     tenant_id: uuid.UUID
     created: int = 0
     skipped: dict[str, int] = field(default_factory=dict)
-    reason: str | None = None  # why nothing ran (outside_hours, cap_reached, no_due_leads, no_icp)
+    # why nothing ran (outside_hours, cap_reached, no_due_leads, no_icp), or "more_due" when a time budget
+    # stopped the pass early (the scheduled tick writes the rest)
+    reason: str | None = None
     run_id: uuid.UUID | None = None
 
     def skip(self, why: str) -> None:
@@ -219,8 +222,15 @@ class _Context:
     result: TickResult
 
 
-async def tick_tenant(session: AsyncSession, settings: BusinessSettings, *, now: datetime) -> TickResult:
-    """One outreach pass for one tenant. Commits its work; row locks end with the caller's session."""
+async def tick_tenant(
+    session: AsyncSession, settings: BusinessSettings, *, now: datetime, time_budget: float | None = None
+) -> TickResult:
+    """One outreach pass for one tenant. Commits its work; row locks end with the caller's session.
+
+    `time_budget` (seconds): stop starting new leads once it is used up and set reason "more_due". The manual
+    "Generate Outreach Now" request uses it: each lead is an AI call, and a browser request through the web
+    proxy is cut after ~30 s (the user saw a 500). The scheduled tick has no budget and writes the rest.
+    """
     result = TickResult(settings.tenant_id)
     if not in_sending_window(settings, now):
         result.reason = "outside_hours"
@@ -256,7 +266,11 @@ async def tick_tenant(session: AsyncSession, settings: BusinessSettings, *, now:
             run=run,
             result=result,
         )
+        started = time.monotonic()
         for lead in leads:
+            if time_budget is not None and time.monotonic() - started >= time_budget:
+                result.reason = "more_due"
+                break
             try:
                 await _process_lead(ctx, lead)
             except LLM_ERRORS as exc:
