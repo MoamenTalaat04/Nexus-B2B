@@ -480,3 +480,14 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   Live run: 18/18. Tests: 7 new in `tests/test_message_safety.py`.
 - Not done: the company name still has to be set by the owner (Settings / ICP); the free model still makes the odd
   spelling slip, so the page keeps telling the owner to check the text before sending.
+
+## send-status · lead page follows a sent message; wa.me country code (Dec 6, Moamen Talaat)
+- A manual message sent through a QR-linked WhatsApp stayed "Queued" on the lead page: the page only showed the
+  POST answer (status `queued`; the worker sends it ~3 s later) and never showed `error` on failed/blocked messages.
+- The lead page now re-reads the lead every 3 s (up to a minute) after "Send" until the message is sent, failed or
+  blocked, then says "Sent on WhatsApp", "Sent to your test phone … (demo mode)" or "Not sent: <reason in words>";
+  still queued after a minute → it says the server's background worker has not picked it up. Message bubbles show
+  the failure reason, a spinner while queued, and the demo test phone a message was redirected to.
+- `messaging.build_wa_link` normalizes Egyptian numbers first: a QR-linked number typed as "01227098505" made the
+  assistant link `wa.me/01227098505`, which WhatsApp rejects; now `wa.me/201227098505`.
+- Tests: 4 new cases in `tests/test_message_safety.py`.
