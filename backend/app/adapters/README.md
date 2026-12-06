@@ -46,4 +46,15 @@ per tenant (`tenant_<uuid hex>`). `GET /api/v1/channels/whatsapp/qr` calls `get_
 - returns `qr_data_url: null` while the next QR code is not ready yet; the caller just polls again.
 Network errors raise `httpx.TransportError` and other gateway errors `httpx.HTTPStatusError`; the route turns both
 into `status: "UNAVAILABLE"` with a short message, and the UI shows it with a Try again button.
+### Incoming messages (replies)
+WAHA forwards a message to the app only when the session has a webhook. Every session is created with
+`config.webhooks` = `{url, events: ["message"], customHeaders: [X-Nexus-Webhook-Token]}`
+(`app/core/waha_webhook.py`):
+- URL: `WAHA_WEBHOOK_URL`, else `PUBLIC_BASE_URL` + `/api/v1/webhooks/whatsapp/waha`. WAHA runs on the server
+  host, so this URL must be reachable from there.
+- Token: `WAHA_WEBHOOK_SECRET`, else derived from `JWT_SECRET`. `POST /api/v1/webhooks/whatsapp/waha` answers 401
+  without it, so nobody else can post fake replies.
+- An existing session without the webhook (made before it existed) gets it through a config update while it is
+  not `WORKING`, i.e. when the owner unlinks and links WhatsApp again. A linked phone is never restarted for it.
+
 Tests: `tests/test_whatsapp_qr.py` (WAHA faked with respx).

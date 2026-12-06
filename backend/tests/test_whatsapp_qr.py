@@ -226,3 +226,100 @@ async def test_route_uses_only_the_callers_tenant_session(
 async def test_route_is_owner_only(client: AsyncClient, tenant: Tenant, waha: str) -> None:
     resp = await client.get("/api/v1/channels/whatsapp/qr", headers=auth(tenant.id, role="member"))
     assert resp.status_code == 403
+
+
+# ------------------------------------------------------------------ incoming messages: the WAHA webhook
+
+
+def _our_hook() -> dict[str, object]:
+    from app.adapters.channels.waha import webhook_config
+
+    return webhook_config()
+
+
+@respx.mock
+async def test_new_session_registers_the_inbound_webhook_with_the_token() -> None:
+    from app.core.waha_webhook import TOKEN_HEADER, waha_webhook_token, waha_webhook_url
+
+    respx.get(SESSION_URL).mock(return_value=httpx.Response(404))
+    create = respx.post(f"{WAHA}/api/sessions").mock(
+        return_value=httpx.Response(201, json={"name": NAME, "status": "STARTING"})
+    )
+
+    await adapter().get_session_state()
+
+    import json
+
+    body = json.loads(create.calls.last.request.content)
+    hook = body["config"]["webhooks"][0]
+    assert hook["url"] == waha_webhook_url()
+    assert hook["url"].endswith("/api/v1/webhooks/whatsapp/waha")
+    assert hook["events"] == ["message"]
+    assert {"name": TOKEN_HEADER, "value": waha_webhook_token()} in hook["customHeaders"]
+
+
+@respx.mock
+async def test_relinked_session_without_the_webhook_gets_it() -> None:
+    # An old session (made before the webhook existed) waiting for a scan after an unlink.
+    respx.get(SESSION_URL).mock(
+        return_value=httpx.Response(200, json={"name": NAME, "status": "SCAN_QR_CODE", "config": {}})
+    )
+    update = respx.put(SESSION_URL).mock(return_value=httpx.Response(200, json={}))
+
+    state = await adapter().get_session_state()
+
+    assert update.called
+    assert state["status"] == "STARTING"
+
+
+@respx.mock
+async def test_session_that_already_forwards_to_us_is_left_alone() -> None:
+    respx.get(SESSION_URL).mock(
+        return_value=httpx.Response(200, json={"name": NAME, "status": "STARTING", "config": _our_hook()})
+    )
+    update = respx.put(SESSION_URL).mock(return_value=httpx.Response(200, json={}))
+
+    await adapter().get_session_state()
+
+    assert not update.called
+
+
+@respx.mock
+async def test_a_linked_phone_is_never_restarted_to_add_the_webhook() -> None:
+    respx.get(SESSION_URL).mock(
+        return_value=httpx.Response(200, json={"name": NAME, "status": "WORKING", "config": {}})
+    )
+    update = respx.put(SESSION_URL).mock(return_value=httpx.Response(200, json={}))
+
+    state = await adapter().get_session_state()
+
+    assert not update.called
+    assert state["status"] == "WORKING"
+
+
+async def test_waha_webhook_rejects_requests_without_the_token(client: AsyncClient) -> None:
+    body = {"event": "message", "session": NAME, "payload": {"from": "201000000000@c.us", "body": "hi"}}
+
+    missing = await client.post("/api/v1/webhooks/whatsapp/waha", json=body)
+    wrong = await client.post(
+        "/api/v1/webhooks/whatsapp/waha", json=body, headers={"X-Nexus-Webhook-Token": "guess"}
+    )
+
+    assert missing.status_code == 401
+    assert wrong.status_code == 401
+
+
+async def test_waha_webhook_accepts_the_token(client: AsyncClient) -> None:
+    from app.core.waha_webhook import TOKEN_HEADER, waha_webhook_token
+
+    body = {
+        "event": "message",
+        "session": "tenant_nobody",
+        "payload": {"from": "201000000000@c.us", "body": "hi"},
+    }
+    res = await client.post(
+        "/api/v1/webhooks/whatsapp/waha", json=body, headers={TOKEN_HEADER: waha_webhook_token()}
+    )
+
+    assert res.status_code == 200
+    assert res.json() == {"ok": True, "unknown_session": "tenant_nobody"}
