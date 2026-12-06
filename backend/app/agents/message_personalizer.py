@@ -28,7 +28,7 @@ from app.models.messaging import MessageTemplate
 from app.schemas.agent_io import ICP, AssistedMessage, CompanyProfile, PersonalizedOpening
 from app.services.messaging import render_template
 
-PROMPT_VERSION = "message_personalizer@3"
+PROMPT_VERSION = "message_personalizer@4"
 SYSTEM = (Path(__file__).parent / "prompts" / "message_personalizer.md").read_text(encoding="utf-8")
 
 MAX_PARAM_CHARS = 60
@@ -36,8 +36,8 @@ MAX_ASSISTED_TEXT_CHARS = 400  # the model's part, at most; the link line comes 
 MAX_ASSISTED_TOTAL_CHARS = 500  # CONTRACTS → AssistedMessage.text
 MIN_TEXT_BUDGET = 120
 MAX_SAFE_NAME_CHARS = 40
-INVITE_AR = "ولو حابب تشوف الكتالوج والأسعار، كلّم المساعد بتاعنا هنا:"
-INVITE_EN = "For our catalogue and prices, chat with our assistant here:"
+INVITE_AR = "ولو حابب تسأل عن الأسعار أو أي تفاصيل، كلّم المساعد بتاعنا هنا:"
+INVITE_EN = "For prices or any details, chat with our assistant here:"
 
 PRICE_RE = re.compile(
     r"[\d٠-٩][\d٠-٩,.]*\s*"
@@ -49,6 +49,14 @@ PRICE_RE = re.compile(
 LONG_NUMBER_RE = re.compile(r"[\d٠-٩][\d٠-٩\s-]{6,}")  # phone-like runs
 SENTENCE_RE = re.compile(r"[^.!؟?\n]+[.!؟?]*\s*")
 LINK_RE = re.compile(r"(https?://|www\.|wa\.me/)\S+", re.IGNORECASE)
+# Software words a shop owner reading WhatsApp won't understand (e.g. "تكامل API للمخزون").
+JARGON_RE = re.compile(
+    r"\b(apis?|integrations?|integrated|saas|dashboards?|platforms?|crm|erp|software)\b"
+    r"|تكامل|سيستم|منصة|منصه|داشبورد|سوفت\s?وير",
+    re.IGNORECASE,
+)
+# The sign-up default workspace name ("<name> Workspace") is not a business name a customer should read.
+PLACEHOLDER_NAME_RE = re.compile(r"\bworkspace\s*$", re.IGNORECASE)
 # Google Maps names often carry a branch, a slogan or a second language after a separator.
 NAME_SPLIT_RE = re.compile(r"\s+[-–—|/]\s+|\s*[|(\[]\s*")
 MAX_PREVIOUS_CHARS = 600
@@ -111,9 +119,18 @@ def lead_data(lead: Lead) -> str:
     return wrap_untrusted("lead", json.dumps({k: v for k, v in data.items() if v}, ensure_ascii=False))
 
 
+def public_company_name(profile: CompanyProfile) -> str | None:
+    """The name a customer may read, or None while it is still the sign-up default ("<name> Workspace")."""
+    name = (profile.company_name or "").strip()
+    return None if not name or PLACEHOLDER_NAME_RE.search(name) else name
+
+
 def _context(profile: CompanyProfile, icp: ICP, template: MessageTemplate | None = None) -> str:
+    data = profile.model_dump()
+    if public_company_name(profile) is None:
+        data["company_name"] = ""  # the prompt says: no name → describe what the company does instead
     parts = [
-        "<company_profile>\n" + json.dumps(profile.model_dump(), ensure_ascii=False) + "\n</company_profile>",
+        "<company_profile>\n" + json.dumps(data, ensure_ascii=False) + "\n</company_profile>",
         "<icp>\n" + json.dumps(icp.model_dump(), ensure_ascii=False) + "\n</icp>",
     ]
     if template is not None:
@@ -131,6 +148,7 @@ def _request(
     purpose: OutreachPurpose,
     previous_message: str | None,
     max_chars: int | None = None,
+    link_line: str | None = None,
 ) -> str:
     """The per-request part: the lead, the earlier message (follow-ups only), then the task."""
     parts = [lead_data(lead)]
@@ -139,6 +157,11 @@ def _request(
     task_lines = f"Task: {task}\nStep: {_step_words(purpose)}"
     if max_chars is not None:
         task_lines += f"\nMax length: {max_chars} characters"
+    if link_line:
+        task_lines += (
+            f'\nAdded after your text by the system: "{link_line}" plus a link. It already covers prices and'
+            " the assistant: don't mention them, and don't ask about them in your question."
+        )
     parts.append(task_lines)
     return "\n\n".join(parts)
 
@@ -159,6 +182,8 @@ def param_problems(params: list[str], count: int) -> list[str]:
             problems.append(f"parameter {i} mentions a price or discount")
         if LINK_RE.search(value):
             problems.append(f"parameter {i} contains a link")
+        if JARGON_RE.search(value):
+            problems.append(f"parameter {i} uses a technical word a shop owner won't understand")
     return problems
 
 
@@ -181,6 +206,11 @@ def text_problems(text: str, max_chars: int = MAX_ASSISTED_TEXT_CHARS) -> list[s
         problems.append(f"the message is {len(text)} characters, longer than the {max_chars} allowed")
     if PRICE_RE.search(text):
         problems.append("the message mentions a price or discount")
+    jargon = JARGON_RE.search(text)
+    if jargon:
+        problems.append(
+            f'the message uses a technical word ("{jargon.group(0)}") a shop owner won\'t understand'
+        )
     return problems
 
 
@@ -222,19 +252,14 @@ def fallback_text(profile: CompanyProfile, lead: Lead, max_chars: int) -> str:
     """Safe code-written wording: greeting, company, its one-liner if it fits, and an easy question."""
     english = profile.language.startswith("en")
     name = safe_name(lead)
+    company = public_company_name(profile)
     if english:
-        greeting = (
-            f"Hello {name}, this is {profile.company_name}."
-            if name
-            else (f"Hello, this is {profile.company_name}.")
-        )
+        hello = f"Hello {name}" if name else "Hello"
+        greeting = f"{hello}, this is {company}." if company else f"{hello}."
         question = "Would you like more details?"
     else:
-        greeting = (
-            f"أهلاً {name}، معاك {profile.company_name}."
-            if name
-            else (f"أهلاً بحضرتك، معاك {profile.company_name}.")
-        )
+        hello = f"أهلاً {name}" if name else "أهلاً بحضرتك"
+        greeting = f"{hello}، معاك {company}." if company else f"{hello}."
         question = "تحب أبعتلك تفاصيل أكتر؟"
     one_liner = _clean_text(profile.one_liner)
     full = f"{greeting} {one_liner} {question}" if one_liner else f"{greeting} {question}"
@@ -313,7 +338,14 @@ async def write_assisted(
 ) -> AssistedMessage:
     """A short message the owner sends personally; ends with the assistant link line when there is one."""
     budget = text_budget(assistant_link, profile.language)
-    user = _request(lead, "assisted message", step_purpose, previous_message, max_chars=budget)
+    user = _request(
+        lead,
+        "assisted message",
+        step_purpose,
+        previous_message,
+        max_chars=budget,
+        link_line=(INVITE_EN if profile.language.startswith("en") else INVITE_AR) if assistant_link else None,
+    )
     context = _context(profile, icp)
     problems: list[str] = []
     for attempt in (1, 2):
