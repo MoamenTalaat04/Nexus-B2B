@@ -112,6 +112,7 @@ async def receive_waha(request: Request, session: AsyncSession = Depends(get_ses
 
     from app.core import lead_state
     from app.core.phones import normalize_eg_phone
+    from app.core.waha_webhook import TOKEN_HEADER, token_matches
     from app.models.enums import (
         ChannelType,
         LeadStatus,
@@ -122,6 +123,11 @@ async def receive_waha(request: Request, session: AsyncSession = Depends(get_ses
     )
     from app.models.leads import Contact, Lead
     from app.models.messaging import ChannelConnection, Conversation, Message
+
+    # Only our WAHA knows the token (set on every session we create); others could post fake replies.
+    if not token_matches(request.headers.get(TOKEN_HEADER)):
+        logger.warning("waha webhook: rejected a request without a valid token")
+        raise AppError("unauthorized", "Invalid webhook token.", 401)
 
     try:
         data = await request.json()

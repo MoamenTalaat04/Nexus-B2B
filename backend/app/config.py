@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     WHATSAPP_GRAPH_VERSION: str = ""
     WAHA_BASE_URL: str = "http://127.0.0.1:3005"
     WAHA_API_KEY: str = ""
+    WAHA_WEBHOOK_URL: str = (
+        ""  # where WAHA posts incoming messages; empty = PUBLIC_BASE_URL + the webhook path
+    )
+    WAHA_WEBHOOK_SECRET: str = ""  # token WAHA must send back; empty = derived from JWT_SECRET
 
     # Files
     UPLOAD_DIR: str = "./data/uploads"
