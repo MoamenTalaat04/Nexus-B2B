@@ -54,7 +54,12 @@ WAHA forwards a message to the app only when the session has a webhook. Every se
   host, so this URL must be reachable from there.
 - Token: `WAHA_WEBHOOK_SECRET`, else derived from `JWT_SECRET`. `POST /api/v1/webhooks/whatsapp/waha` answers 401
   without it, so nobody else can post fake replies.
-- An existing session without the webhook (made before it existed) gets it through a config update while it is
-  not `WORKING`, i.e. when the owner unlinks and links WhatsApp again. A linked phone is never restarted for it.
+- An existing session without the webhook gets it through a config update while it is not `WORKING`, at most
+  once per 10 minutes per session: an update restarts the session, and repeating it on every QR poll killed the
+  QR being scanned (the phone said "check your connection"). Only the URL and event are compared, since WAHA may
+  hide header values. A linked phone is never restarted for it.
+- Unlink logs the phone out **and deletes the session**, so the next link creates a fresh one with the webhook.
+- In production (`docker-compose.prod.yml`) the URL is `http://127.0.0.1:8000/...`: WAHA runs on the host network
+  and the API is published there; the server may not reach its own public https address from the inside.
 
 Tests: `tests/test_whatsapp_qr.py` (WAHA faked with respx).

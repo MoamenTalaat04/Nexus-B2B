@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -31,27 +32,26 @@ def webhook_config() -> dict[str, Any]:
 
 
 def has_our_webhook(info: dict[str, Any]) -> bool | None:
-    """Whether a session (GET /api/sessions/{name}) already forwards to us with the current token.
+    """Whether a session (GET /api/sessions/{name}) already forwards "message" events to our URL.
 
-    None when the answer has no `config` at all (some WAHA versions omit it): unknown, so leave it alone.
+    Only the URL and the event are compared: WAHA may hide or reshape header values in its answer, and
+    comparing them made every poll re-apply the config (each update restarts the session and kills the QR
+    being scanned). None when the answer has no `config` at all: unknown, so leave it alone.
     """
     if "config" not in info:
         return None
     hooks = (info.get("config") or {}).get("webhooks") or []
-    url, token = waha_webhook_url(), waha_webhook_token()
-    for hook in hooks:
-        if (
-            not isinstance(hook, dict)
-            or hook.get("url") != url
-            or "message" not in (hook.get("events") or [])
-        ):
-            continue
-        headers = hook.get("customHeaders") or []
-        if any(
-            isinstance(h, dict) and h.get("name") == TOKEN_HEADER and h.get("value") == token for h in headers
-        ):
-            return True
-    return False
+    url = waha_webhook_url()
+    return any(
+        isinstance(hook, dict) and hook.get("url") == url and "message" in (hook.get("events") or [])
+        for hook in hooks
+    )
+
+
+# Session name -> when its config was last updated by this process. An update restarts the session (a new
+# QR), so it is done at most once per CONFIG_UPDATE_COOLDOWN even if WAHA keeps reporting no webhook.
+CONFIG_UPDATE_COOLDOWN = 600.0
+_config_updated_at: dict[str, float] = {}
 
 
 class WhatsAppQRAdapter(ChannelAdapter):
@@ -98,7 +98,7 @@ class WhatsAppQRAdapter(ChannelAdapter):
             status = str(info.get("status") or "STARTING").upper()
             # A session created before the webhook existed (or re-linked after an unlink) does not forward
             # incoming messages: add it. Only while not WORKING, so a linked phone is never restarted here.
-            if status != "WORKING" and has_our_webhook(info) is False:
+            if status != "WORKING" and has_our_webhook(info) is False and self._may_update_config():
                 await self._update_config(client)
                 status = "STARTING"
             if status in ("STOPPED", "FAILED"):
@@ -133,6 +133,14 @@ class WhatsAppQRAdapter(ChannelAdapter):
             return dict(again.json())
         created.raise_for_status()
         return dict(created.json())
+
+    def _may_update_config(self) -> bool:
+        last = _config_updated_at.get(self.session_name)
+        now = time.monotonic()
+        if last is not None and now - last < CONFIG_UPDATE_COOLDOWN:
+            return False
+        _config_updated_at[self.session_name] = now
+        return True
 
     async def _update_config(self, client: httpx.AsyncClient) -> None:
         """Set the session's config (the webhook). WAHA restarts a running session to apply it."""
@@ -173,11 +181,14 @@ class WhatsAppQRAdapter(ChannelAdapter):
         return f"data:{mime};base64,{b64}"
 
     async def logout_session(self) -> None:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            await client.post(
-                f"{self.base_url}/api/sessions/{self.session_name}/logout",
-                headers=self._headers(),
-            )
+        """Log the phone out and delete the session, so the next link creates a fresh one with the webhook."""
+        base = f"{self.base_url}/api/sessions/{self.session_name}"
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            await client.post(f"{base}/logout", headers=self._headers())
+            res = await client.delete(base, headers=self._headers())
+            if res.status_code >= 400 and res.status_code != 404:
+                logger.warning("WAHA delete of %s answered HTTP %s", self.session_name, res.status_code)
+        _config_updated_at.pop(self.session_name, None)
 
     async def check_connection(self) -> tuple[bool, str]:
         try:

@@ -505,3 +505,16 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   (if not, an old session is left as it is: delete it in WAHA or set the global WHATSAPP_HOOK_* env), and whether
   WAHA on the host can reach PUBLIC_BASE_URL (else set WAHA_WEBHOOK_URL to a local address of the API).
 - The /waha webhook route is not listed in docs/CONTRACTS.md (it was not before either); not changed here.
+
+## 2026-12-06 — fix/waha-webhook-loop: QR scans stop failing; replies are posted to the API on the host
+- Reported after #39: replies still did not arrive, and scanning the QR sometimes failed on the phone with
+  "check your connection and try again". Server logs could not be read from here (SSH was not allowed), so the
+  causes come from the code:
+  - the webhook check compared header values too; if WAHA reports them differently, every QR poll re-applied the
+    config, and each update restarts the session, so the QR being scanned died;
+  - the webhook URL was the public https address, which the server may not reach from the inside.
+- Fix: compare URL + event only; at most one config update per session per 10 minutes; unlink deletes the WAHA
+  session (fresh session with the webhook on the next link); production posts to `http://127.0.0.1:8000/...`
+  (`WAHA_WEBHOOK_URL` in `docker-compose.prod.yml`, overridable from `.env`).
+- Tests: 3 more in `tests/test_whatsapp_qr.py`.
+- Not checked on the server: that WAHA really runs on the host network (the compose comments say so).
