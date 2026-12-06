@@ -442,6 +442,15 @@ async def wa_link_for(
     return build_wa_link(target, text), None
 
 
+def is_qr_linked(connection: Any) -> bool:
+    """True when the tenant's WhatsApp is a connected QR-linked number: it can send free text at any time."""
+    return bool(
+        connection is not None
+        and getattr(connection, "status", None) == "connected"
+        and (getattr(connection, "config", None) or {}).get("auth_mode") == "qr_linked"
+    )
+
+
 def assistant_link(settings: BusinessSettings, connection: Any, lead: Lead) -> str | None:
     """wa.me link to the tenant's own Cloud API number, pre-filled with "#<ref_code>" (None if none)."""
     if connection is None or getattr(connection, "status", None) != "connected":

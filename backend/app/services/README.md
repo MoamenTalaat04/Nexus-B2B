@@ -53,6 +53,15 @@ outside the 24h window) and the Excel export. Opted-out leads cannot be moved or
   number. 409 `demo_whitelist_empty` / `no_mobile` when no link can be built; nothing is stored then. Opted-out leads
   are refused (409 `opted_out`).
 - GET `/leads/{id}` returns `wa_link` on messages still waiting to be sent.
+- A **QR-linked** WhatsApp (`messaging.is_qr_linked`) has no 24h window, so manual messages always go out directly
+  (kind `text`, queued). GET `/leads/{id}` returns `can_send_direct` (window open or QR-linked) so the page shows
+  "Send" instead of "Open in my WhatsApp".
+- **Write with AI** (`outreach.draft_lead_message`, POST `/outreach/leads/{id}/draft`): the message personalizer
+  writes the next message for one lead (first touch, or a follow-up when we already wrote to them) and returns
+  `{text, rationale, purpose, run_id}`. Nothing is saved or sent, the status does not move and the daily cap is not
+  used, so it works for any lead, including a hand-added `new` one. Traced as an `outreach_tick` run. Opted-out →
+  400, no active ICP → 400 `no_active_icp`, model failure → 502 `ai_error`. The text lands in the message box; the
+  owner edits it and sends it like any manual message.
 
 ### Adding and deleting leads by hand
 

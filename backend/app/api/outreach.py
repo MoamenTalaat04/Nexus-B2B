@@ -443,3 +443,22 @@ async def start_lead_outreach_now(
         reason=res.reason,
         run_id=res.run_id,
     )
+
+
+class DraftOut(BaseModel):
+    text: str  # Egyptian Arabic (or English per settings), WhatsApp-sized; not saved, not sent
+    rationale: str
+    purpose: str  # first_touch | followup
+    run_id: uuid.UUID | None
+
+
+@router.post("/leads/{lead_id}/draft", response_model=DraftOut)
+async def draft_lead_message(
+    lead_id: uuid.UUID,
+    user: CurrentUser = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> DraftOut:
+    """The AI writes the next message for this lead. Nothing is saved or sent; the owner sends it."""
+    settings = await get_settings_for(session, user.tenant_id)
+    res = await outreach.draft_lead_message(session, settings, lead_id)
+    return DraftOut(text=res.text, rationale=res.rationale, purpose=res.purpose, run_id=res.run_id)

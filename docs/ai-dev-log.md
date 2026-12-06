@@ -453,3 +453,16 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - `frontend/src/app/icon.png` (512) and `apple-icon.png` (180) now show the green NEXUS mark on a white rounded
   square (thin light-green edge) instead of the dark square, matching the light theme. Drawn from
   `src/assets/nexus-mark.png`; no code change.
+
+## ai-draft · "Write with AI" on the lead page (Dec 6, Moamen Talaat)
+- Contract change (own `contract:` commit): POST `/outreach/leads/{id}/draft`, `can_send_direct` on GET
+  `/leads/{id}`, and manual messages through a QR-linked WhatsApp go out directly.
+- Why: a hand-added lead stays `new` (the qualifier never ran), so "Start Outreach" refused it, and outside the
+  24h window the page could only open the owner's own WhatsApp. There was no way to see the AI write a message.
+- `outreach.draft_lead_message` runs the message personalizer for one lead inside `agent_run`; nothing is saved or
+  sent. The lead page has a "Write with AI" / "Rewrite with AI" button that fills the message box and shows the
+  AI's reason. With a QR-linked WhatsApp the button next to it says "Send" and the message is sent directly.
+- Tests: `tests/test_lead_draft.py` (4): draft for a `new` lead saves nothing and is traced, follow-up purpose,
+  401/404/opted-out/no-ICP, and QR-linked direct send vs assisted.
+- Not done: the automatic outreach tick still only messages `enriched` / `contacted` / `later` leads; a hand-added
+  lead still has to be qualified first to enter the sequence.
