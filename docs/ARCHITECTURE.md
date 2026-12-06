@@ -76,6 +76,8 @@ disqualified  no_contact  (no mobile)             │                           
 any non-terminal ──► opted_out (terminal, never message again)
 interested / wants_* / later / contacted / replied ──► won | lost (set by the owner)
 later ──► contacted (when the follow-up is due)
+new / qualified / no_contact / enriched / queued / later ──► contacted (the owner sends a message by hand;
+  recorded as a user action)
 ```
 The full allowed-transition table is in CONTRACTS.md §4.
 

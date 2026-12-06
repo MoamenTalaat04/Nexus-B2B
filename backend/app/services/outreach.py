@@ -39,6 +39,7 @@ from app.models.enums import (
     ChannelType,
     FirstTouchMode,
     LeadStatus,
+    MessageAuthor,
     MessageDirection,
     MessageKind,
     MessageStatus,
@@ -460,16 +461,46 @@ async def _create_message(
 # ---------------------------------------------------------------------------------------------- hooks
 
 
+# Statuses before any conversation: a message the owner sends by hand moves these to CONTACTED.
+OWNER_SEND_MOVES_FROM = (
+    LeadStatus.NEW.value,
+    LeadStatus.QUALIFIED.value,
+    LeadStatus.NO_CONTACT.value,
+    LeadStatus.ENRICHED.value,
+    LeadStatus.QUEUED.value,
+    LeadStatus.LATER.value,
+)
+
+
 async def on_message_sent(session: AsyncSession, message: Message) -> None:
-    """Called by messaging when a first touch / follow-up becomes sent: QUEUED or LATER → CONTACTED."""
-    if message.direction != MessageDirection.OUTBOUND.value or message.purpose not in CAPPED_PURPOSES:
+    """Called by messaging when an outbound message becomes sent, so the pipeline follows the conversation.
+
+    - first touch / follow-up: QUEUED or LATER → CONTACTED (the automatic sequence);
+    - a message the owner sent by hand (author human, e.g. from the lead page): any status before a
+      conversation (new, qualified, no_contact, enriched, queued, later) → CONTACTED. It is the owner's own
+      action, so it is recorded as actor "user" (force, like a manual status change); later statuses stay.
+    """
+    if message.direction != MessageDirection.OUTBOUND.value:
         return
     lead = await session.get(Lead, message.lead_id)
     if lead is None:
         return
-    if lead.status in (LeadStatus.QUEUED.value, LeadStatus.LATER.value):
+    if message.purpose in CAPPED_PURPOSES and lead.status in (
+        LeadStatus.QUEUED.value,
+        LeadStatus.LATER.value,
+    ):
         await lead_state.transition(
             session, lead, LeadStatus.CONTACTED, reason="message sent", actor="system"
+        )
+    elif message.author == MessageAuthor.HUMAN.value and lead.status in OWNER_SEND_MOVES_FROM:
+        await lead_state.transition(
+            session,
+            lead,
+            LeadStatus.CONTACTED,
+            reason="message sent by the owner",
+            actor="user",
+            actor_user_id=message.approved_by_user_id,
+            force=True,
         )
 
 

@@ -518,3 +518,14 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   (`WAHA_WEBHOOK_URL` in `docker-compose.prod.yml`, overridable from `.env`).
 - Tests: 3 more in `tests/test_whatsapp_qr.py`.
 - Not checked on the server: that WAHA really runs on the host network (the compose comments say so).
+
+## 2026-12-06 — fix/pipeline-on-messages: a message the owner sends moves the lead to Contacted
+- Problem: a message sent by hand from the lead page (purpose `reply`, author `human`) never changed the lead's
+  status, so a New lead stayed in "New & Qualified" after being messaged; its reply then could not move it to
+  Replied either (new → replied is not an allowed transition), only opt-outs moved it.
+- Fix: `outreach.on_message_sent` also moves a lead from new / qualified / no_contact / enriched / queued / later
+  to contacted when the owner's own message is sent (actor "user", force, like a manual status change; history
+  row written). The automatic sequence is unchanged; leads already in a conversation are never moved back.
+  Replies then follow the normal path: contacted → replied → the reply's intent.
+- Tests: 12 in `tests/test_outreach.py`.
+- Not covered: a lead that writes first while still New (needs a contract change to the status machine).
