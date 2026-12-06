@@ -412,14 +412,21 @@ class OutreachTickOut(BaseModel):
     run_id: uuid.UUID | None = None
 
 
+MANUAL_TICK_BUDGET = 15.0  # seconds of AI writing per "Generate Outreach Now" click
+
+
 @router.post("/tick", response_model=OutreachTickOut)
 async def run_outreach_tick_now(
     user: CurrentUser = Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> OutreachTickOut:
-    """Manually trigger an outreach pass for the current tenant immediately."""
+    """Manually trigger an outreach pass for the current tenant immediately.
+
+    Limited to MANUAL_TICK_BUDGET seconds so the browser request ends well before the web proxy's ~30 s
+    limit; reason "more_due" means the scheduled tick (every 5 minutes) writes the remaining messages.
+    """
     settings = await get_settings_for(session, user.tenant_id)
-    res = await outreach.tick_tenant(session, settings, now=datetime.now(UTC))
+    res = await outreach.tick_tenant(session, settings, now=datetime.now(UTC), time_budget=MANUAL_TICK_BUDGET)
     return OutreachTickOut(
         created=res.created,
         skipped=res.skipped,

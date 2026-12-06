@@ -529,3 +529,12 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
   Replies then follow the normal path: contacted → replied → the reply's intent.
 - Tests: 12 in `tests/test_outreach.py`.
 - Not covered: a lead that writes first while still New (needs a contract change to the status machine).
+
+## 2026-12-06 — fix/outreach-tick-timeout: "Generate Outreach Now" no longer ends in a 500
+- Problem: the Outreach page showed "Request failed with status 500" after Generate Outreach Now. Locally all
+  outreach routes return 200; the button writes an AI message for every due lead (up to the daily cap) in one
+  request, and the browser reaches the API through the Next.js rewrite, which cuts a request after ~30 s with
+  a 500. (Server logs could not be read from here.)
+- Fix: `tick_tenant(..., time_budget=)`; POST /outreach/tick uses 15 s and stops starting new leads after it
+  (reason `more_due`); what was written is committed, the scheduled tick (every 5 min) writes the rest. The page
+  says so. The scheduled tick has no budget. Tests: 2 in `tests/test_outreach.py`.

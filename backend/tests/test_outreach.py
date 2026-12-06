@@ -765,3 +765,33 @@ async def test_an_ai_reply_does_not_move_a_new_lead(session: AsyncSession) -> No
     await outreach.on_message_sent(session, message)
 
     assert lead.status == LeadStatus.NEW.value
+
+
+# ------------------------------------------------------------------- "Generate Outreach Now" stays short
+
+
+async def test_a_used_up_time_budget_stops_the_pass_and_says_more_are_due(session: AsyncSession) -> None:
+    # The manual button runs in a browser request that the web proxy cuts after ~30 s (a 500 for the user).
+    tenant = await setup_tenant(session)
+    for i in range(3):
+        await make_lead(session, tenant, name=f"lead {i}")
+
+    result = await outreach.tick_tenant(
+        session, await settings_of(session, tenant), now=MONDAY_NOON, time_budget=0
+    )
+
+    assert result.reason == "more_due"
+    assert result.created == 0
+
+
+async def test_with_time_left_the_pass_writes_every_due_lead(session: AsyncSession) -> None:
+    tenant = await setup_tenant(session)
+    for i in range(3):
+        await make_lead(session, tenant, name=f"lead {i}")
+
+    result = await outreach.tick_tenant(
+        session, await settings_of(session, tenant), now=MONDAY_NOON, time_budget=60
+    )
+
+    assert result.reason is None
+    assert result.created == 3

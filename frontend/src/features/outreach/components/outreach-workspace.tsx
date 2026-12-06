@@ -247,7 +247,11 @@ export function OutreachWorkspace() {
         skipped: Record<string, number>;
         reason: string | null;
       }>("/outreach/tick", {});
-      if (res.created > 0) {
+      if (res.reason === "more_due") {
+        setNotice(
+          `Generated ${res.created} outreach message(s). The rest are written in the background over the next few minutes.`,
+        );
+      } else if (res.created > 0) {
         setNotice(`Generated ${res.created} outreach message(s).`);
       } else if (res.reason) {
         setNotice(`No messages generated (${res.reason.replace(/_/g, " ")}).`);
