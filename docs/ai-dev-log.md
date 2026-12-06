@@ -491,3 +491,17 @@ We build this project with coding agents (Claude Code + Claude Opus 5.5). After 
 - `messaging.build_wa_link` normalizes Egyptian numbers first: a QR-linked number typed as "01227098505" made the
   assistant link `wa.me/01227098505`, which WhatsApp rejects; now `wa.me/201227098505`.
 - Tests: 4 new cases in `tests/test_message_safety.py`.
+
+## 2026-12-06 — fix/waha-inbound-webhook: replies to QR-linked WhatsApp reach the app (and the AI)
+- Problem: a lead's reply to a message sent through a QR-linked number never showed in the conversation and the
+  AI never answered. WAHA sessions were created with only `{name, start}`, no webhook, so WAHA never forwarded
+  incoming messages to `/api/v1/webhooks/whatsapp/waha` (nothing in the repo set a global WAHA webhook either).
+- Fix: sessions are created with `config.webhooks` (event `message`, our URL, a token header). A session without it
+  gets it via a config update (PUT, POST fallback) while not WORKING, so unlink + link once fixes existing tenants.
+  The /waha webhook now requires the token (401 otherwise); before, anyone could post fake replies.
+- New optional env: `WAHA_WEBHOOK_URL`, `WAHA_WEBHOOK_SECRET` (`.env.example`).
+- Tests: 6 in `tests/test_whatsapp_qr.py` (registration, update on relink, no restart of a linked phone, token).
+- Not checked against a real WAHA: whether GET /api/sessions/{name} returns `config` in the server's WAHA version
+  (if not, an old session is left as it is: delete it in WAHA or set the global WHATSAPP_HOOK_* env), and whether
+  WAHA on the host can reach PUBLIC_BASE_URL (else set WAHA_WEBHOOK_URL to a local address of the API).
+- The /waha webhook route is not listed in docs/CONTRACTS.md (it was not before either); not changed here.

@@ -10,9 +10,48 @@ import httpx
 
 from app.adapters.base import ChannelAdapter, SendResult, TemplateInfo
 from app.config import settings
+from app.core.waha_webhook import TOKEN_HEADER, waha_webhook_token, waha_webhook_url
 from app.models.enums import ChannelType
 
 logger = logging.getLogger("app.adapters.waha")
+
+
+def webhook_config() -> dict[str, Any]:
+    """The session config that makes WAHA forward incoming messages to the app, with the shared token."""
+    return {
+        "webhooks": [
+            {
+                "url": waha_webhook_url(),
+                "events": ["message"],
+                "retries": {"policy": "linear", "delaySeconds": 2, "attempts": 5},
+                "customHeaders": [{"name": TOKEN_HEADER, "value": waha_webhook_token()}],
+            }
+        ]
+    }
+
+
+def has_our_webhook(info: dict[str, Any]) -> bool | None:
+    """Whether a session (GET /api/sessions/{name}) already forwards to us with the current token.
+
+    None when the answer has no `config` at all (some WAHA versions omit it): unknown, so leave it alone.
+    """
+    if "config" not in info:
+        return None
+    hooks = (info.get("config") or {}).get("webhooks") or []
+    url, token = waha_webhook_url(), waha_webhook_token()
+    for hook in hooks:
+        if (
+            not isinstance(hook, dict)
+            or hook.get("url") != url
+            or "message" not in (hook.get("events") or [])
+        ):
+            continue
+        headers = hook.get("customHeaders") or []
+        if any(
+            isinstance(h, dict) and h.get("name") == TOKEN_HEADER and h.get("value") == token for h in headers
+        ):
+            return True
+    return False
 
 
 class WhatsAppQRAdapter(ChannelAdapter):
@@ -57,6 +96,11 @@ class WhatsAppQRAdapter(ChannelAdapter):
         async with httpx.AsyncClient(timeout=15.0) as client:
             info = await self._get_or_create(client)
             status = str(info.get("status") or "STARTING").upper()
+            # A session created before the webhook existed (or re-linked after an unlink) does not forward
+            # incoming messages: add it. Only while not WORKING, so a linked phone is never restarted here.
+            if status != "WORKING" and has_our_webhook(info) is False:
+                await self._update_config(client)
+                status = "STARTING"
             if status in ("STOPPED", "FAILED"):
                 await self._start(client, restart=status == "FAILED")
                 status = "STARTING"
@@ -80,7 +124,7 @@ class WhatsAppQRAdapter(ChannelAdapter):
         created = await client.post(
             f"{self.base_url}/api/sessions",
             headers=self._headers(),
-            json={"name": self.session_name, "start": True},
+            json={"name": self.session_name, "start": True, "config": webhook_config()},
         )
         if created.status_code in (409, 422):
             # Another poll (a second tab, React StrictMode, a refresh) created it a moment ago: read it.
@@ -89,6 +133,16 @@ class WhatsAppQRAdapter(ChannelAdapter):
             return dict(again.json())
         created.raise_for_status()
         return dict(created.json())
+
+    async def _update_config(self, client: httpx.AsyncClient) -> None:
+        """Set the session's config (the webhook). WAHA restarts a running session to apply it."""
+        url = f"{self.base_url}/api/sessions/{self.session_name}"
+        body = {"name": self.session_name, "config": webhook_config()}
+        res = await client.put(url, headers=self._headers(), json=body)
+        if res.status_code in (404, 405):  # versions that update with POST /api/sessions/{name}
+            res = await client.post(url, headers=self._headers(), json=body)
+        if res.status_code >= 400:
+            logger.warning("WAHA config update of %s answered HTTP %s", self.session_name, res.status_code)
 
     async def _start(self, client: httpx.AsyncClient, *, restart: bool) -> None:
         base = f"{self.base_url}/api/sessions/{self.session_name}"
