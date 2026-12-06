@@ -23,6 +23,7 @@ from app.models.enums import (
     ContactType,
     FirstTouchMode,
     LeadStatus,
+    MessageAuthor,
     MessageDirection,
     MessageKind,
     MessageStatus,
@@ -686,3 +687,81 @@ def test_sending_window_uses_cairo_time() -> None:
     assert outreach.in_sending_window(s, MONDAY_NOON)
     assert outreach.in_sending_window(s, datetime(2026, 11, 23, 8, 30, tzinfo=utc))  # 10:30 in Cairo (UTC+2)
     assert not outreach.in_sending_window(s, datetime(2026, 11, 23, 7, 30, tzinfo=utc))  # 09:30 in Cairo
+
+
+# ---------------------------------------------------------------------------------- pipeline follows messages
+
+
+def _sent(lead: Lead, *, author: MessageAuthor, purpose: OutreachPurpose) -> Message:
+    return Message(
+        tenant_id=lead.tenant_id,
+        lead_id=lead.id,
+        direction=MessageDirection.OUTBOUND.value,
+        channel="whatsapp",
+        author=author.value,
+        kind=MessageKind.TEXT.value,
+        purpose=purpose.value,
+        body="أهلاً بحضرتك",
+        status=MessageStatus.SENT.value,
+    )
+
+
+@pytest.mark.parametrize(
+    "start",
+    [
+        LeadStatus.NEW,
+        LeadStatus.QUALIFIED,
+        LeadStatus.NO_CONTACT,
+        LeadStatus.ENRICHED,
+        LeadStatus.QUEUED,
+        LeadStatus.LATER,
+    ],
+)
+async def test_a_message_the_owner_sends_moves_the_lead_to_contacted(
+    session: AsyncSession, start: LeadStatus
+) -> None:
+    tenant = await setup_tenant(session)
+    lead = await make_lead(session, tenant, status=start)
+    message = _sent(lead, author=MessageAuthor.HUMAN, purpose=OutreachPurpose.REPLY)
+    session.add(message)
+    await session.flush()
+
+    await outreach.on_message_sent(session, message)
+
+    assert lead.status == LeadStatus.CONTACTED.value
+    history = (
+        await session.execute(select(LeadStatusHistory).where(LeadStatusHistory.lead_id == lead.id))
+    ).scalar_one()
+    assert history.from_status == start.value
+    assert history.to_status == LeadStatus.CONTACTED.value
+
+
+@pytest.mark.parametrize(
+    "start",
+    [LeadStatus.REPLIED, LeadStatus.INTERESTED, LeadStatus.WANTS_OFFER, LeadStatus.WON, LeadStatus.OPTED_OUT],
+)
+async def test_an_owner_message_never_moves_a_lead_already_in_a_conversation_back(
+    session: AsyncSession, start: LeadStatus
+) -> None:
+    tenant = await setup_tenant(session)
+    lead = await make_lead(session, tenant, status=start)
+    message = _sent(lead, author=MessageAuthor.HUMAN, purpose=OutreachPurpose.REPLY)
+    session.add(message)
+    await session.flush()
+
+    await outreach.on_message_sent(session, message)
+
+    assert lead.status == start.value
+
+
+async def test_an_ai_reply_does_not_move_a_new_lead(session: AsyncSession) -> None:
+    # Only the automatic sequence (queued/later) and the owner's own messages move leads on send.
+    tenant = await setup_tenant(session)
+    lead = await make_lead(session, tenant, status=LeadStatus.NEW)
+    message = _sent(lead, author=MessageAuthor.AGENT, purpose=OutreachPurpose.REPLY)
+    session.add(message)
+    await session.flush()
+
+    await outreach.on_message_sent(session, message)
+
+    assert lead.status == LeadStatus.NEW.value
