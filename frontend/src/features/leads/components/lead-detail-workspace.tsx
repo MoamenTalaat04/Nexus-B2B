@@ -17,6 +17,7 @@ import {
   PlayCircle,
   Plus,
   Send,
+  Sparkles,
   Star,
   StickyNote,
   Trash2,
@@ -47,6 +48,8 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   const router = useRouter();
   const [lead, setLead] = useState<LeadDetailOut | null>(null);
   const [windowOpen, setWindowOpen] = useState(false);
+  // A manual message goes out now: the 24h window is open, or the WhatsApp is linked by QR code.
+  const [canSendDirect, setCanSendDirect] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -67,6 +70,8 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   const [msgBody, setMsgBody] = useState("");
   const [sendingMsg, setSendingMsg] = useState(false);
   const [markingSentId, setMarkingSentId] = useState<string | null>(null);
+  const [drafting, setDrafting] = useState(false);
+  const [draftNote, setDraftNote] = useState<string | null>(null);
 
   const [simText, setSimText] = useState("");
   const [simulating, setSimulating] = useState(false);
@@ -88,9 +93,9 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
         suppressUnauthorizedRedirect: true,
       });
       setLead(res);
-      setWindowOpen(
-        Boolean(res.window_expires_at && new Date(res.window_expires_at).getTime() > Date.now()),
-      );
+      const open = Boolean(res.window_expires_at && new Date(res.window_expires_at).getTime() > Date.now());
+      setWindowOpen(open);
+      setCanSendDirect(res.can_send_direct ?? open);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not load lead details.");
     } finally {
@@ -192,7 +197,7 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
     setSendingMsg(true);
     // Outside the 24h window the message is sent from the owner's own WhatsApp. Open the tab now, while the
     // click still counts as a user action (browsers block pop-ups opened after an await).
-    const whatsappTab = windowOpen ? null : window.open("", "_blank");
+    const whatsappTab = canSendDirect ? null : window.open("", "_blank");
     if (whatsappTab) whatsappTab.opener = null;
     try {
       const created = await api.post<LeadMessageOut>(
@@ -204,6 +209,7 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
         prev ? { ...prev, messages: [...(prev.messages ?? []), created] } : prev,
       );
       setMsgBody("");
+      setDraftNote(null);
       if (created.wa_link) {
         if (whatsappTab) {
           whatsappTab.location.href = created.wa_link;
@@ -220,6 +226,26 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
       setError(err instanceof ApiError ? err.message : "Could not send message.");
     } finally {
       setSendingMsg(false);
+    }
+  }
+
+  async function handleDraftWithAi() {
+    if (!lead) return;
+    setError(null);
+    setMessage(null);
+    setDrafting(true);
+    try {
+      const draft = await api.post<{ text: string; rationale: string; purpose: string }>(
+        `/outreach/leads/${lead.id}/draft`,
+        {},
+        { suppressUnauthorizedRedirect: true },
+      );
+      setMsgBody(draft.text);
+      setDraftNote(draft.rationale);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "The AI could not write a message right now.");
+    } finally {
+      setDrafting(false);
     }
   }
 
@@ -737,8 +763,8 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                   <MessageSquare className="size-4 text-primary dark:text-lime-400" />
                   Conversation
                 </CardTitle>
-                <Badge variant={windowOpen ? "default" : "secondary"} className="text-[10px]">
-                  {windowOpen ? "24h Window Open" : "24h Window Closed"}
+                <Badge variant={canSendDirect ? "default" : "secondary"} className="text-[10px]">
+                  {windowOpen ? "24h Window Open" : canSendDirect ? "WhatsApp Linked" : "24h Window Closed"}
                 </Badge>
               </div>
               <CardDescription>WhatsApp &amp; outreach thread with this lead.</CardDescription>
@@ -811,26 +837,49 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                 <textarea
                   rows={2}
                   dir="auto"
-                  disabled={sendingMsg || lead.status === "opted_out"}
+                  disabled={sendingMsg || drafting || lead.status === "opted_out"}
                   placeholder={
                     lead.status === "opted_out"
                       ? "This lead opted out and cannot be messaged."
-                      : windowOpen
-                        ? "Write a manual WhatsApp reply..."
-                        : "Write any message. The 24h window is closed, so you will send it from your own WhatsApp."
+                      : canSendDirect
+                        ? "Write a WhatsApp message, or let the AI write one..."
+                        : "Write any message, or let the AI write one. The 24h window is closed, so you will send it from your own WhatsApp."
                   }
                   value={msgBody}
-                  onChange={(e) => setMsgBody(e.target.value)}
+                  onChange={(e) => {
+                    setMsgBody(e.target.value);
+                    if (!e.target.value) setDraftNote(null);
+                  }}
                   className="w-full rounded-lg border border-input bg-surface/70 px-3 py-2 text-xs disabled:opacity-60 dark:border-[#223D27] dark:bg-[#0A140C]"
                 />
-                <div className="flex justify-end">
+                {draftNote && (
+                  <p className="text-[11px] text-muted-foreground">
+                    <Sparkles className="mr-1 inline size-3 text-primary dark:text-lime-400" />
+                    Written by the AI. Check it before sending. <span dir="auto">Why: {draftNote}</span>
+                  </p>
+                )}
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={drafting || sendingMsg || lead.status === "opted_out"}
+                    onClick={() => void handleDraftWithAi()}
+                  >
+                    {drafting ? (
+                      <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                    ) : (
+                      <Sparkles className="mr-1.5 size-3.5" />
+                    )}
+                    {drafting ? "Writing..." : msgBody.trim() && draftNote ? "Rewrite with AI" : "Write with AI"}
+                  </Button>
                   <Button
                     type="submit"
                     size="sm"
-                    disabled={sendingMsg || !msgBody.trim() || lead.status === "opted_out"}
+                    disabled={sendingMsg || drafting || !msgBody.trim() || lead.status === "opted_out"}
                   >
-                    {windowOpen ? <Send className="mr-1.5 size-3.5" /> : <ExternalLink className="mr-1.5 size-3.5" />}
-                    {sendingMsg ? "Sending..." : windowOpen ? "Send Reply" : "Open in my WhatsApp"}
+                    {canSendDirect ? <Send className="mr-1.5 size-3.5" /> : <ExternalLink className="mr-1.5 size-3.5" />}
+                    {sendingMsg ? "Sending..." : canSendDirect ? "Send" : "Open in my WhatsApp"}
                   </Button>
                 </div>
               </form>

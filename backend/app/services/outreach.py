@@ -554,3 +554,67 @@ async def trigger_lead_outreach(
         run.output_summary = {"created": result.created, "skipped": result.skipped}
         await session.commit()
     return result
+
+
+# ----------------------------------------------------------------------------------- AI draft for one lead
+
+
+@dataclass
+class DraftResult:
+    text: str
+    rationale: str
+    purpose: str
+    run_id: uuid.UUID | None
+
+
+async def draft_lead_message(
+    session: AsyncSession,
+    settings: BusinessSettings,
+    lead_id: uuid.UUID,
+) -> DraftResult:
+    """The AI writes the next message for one lead (the "Write with AI" button). Nothing is saved or sent:
+    no message row, no status change, no daily-cap use. The owner edits it and sends it like any manual
+    message. Works for any lead status, so a hand-added lead can be shown too; opted-out leads are refused.
+    """
+    from app.core.errors import AppError
+
+    lead = (
+        await session.execute(select(Lead).where(Lead.id == lead_id, Lead.tenant_id == settings.tenant_id))
+    ).scalar_one_or_none()
+    if lead is None:
+        raise AppError("not_found", "Lead not found.", 404)
+    if lead.status == LeadStatus.OPTED_OUT.value:
+        raise AppError("opted_out", "This lead has opted out of outreach.", 400)
+    active = await icp_service.get_active_icp(session, settings.tenant_id)
+    if active is None:
+        raise AppError("no_active_icp", "Generate an ICP before the AI can write messages.", 400)
+
+    previous = await _previous_outbound_body(session, lead)
+    purpose = OutreachPurpose.FOLLOWUP if previous else OutreachPurpose.FIRST_TOUCH
+    connection = await messaging.get_whatsapp_connection(session, settings.tenant_id)
+    async with agent_run(
+        settings.tenant_id,
+        AgentRunKind.OUTREACH_TICK,
+        trigger="manual",
+        input={"lead_id": str(lead_id), "mode": "draft", "purpose": purpose.value},
+    ) as run:
+        try:
+            draft = await personalizer.write_assisted(
+                run,
+                profile=CompanyProfile.model_validate(active.company_profile),
+                icp=ICP.model_validate(active.icp),
+                lead=lead,
+                step_purpose=purpose,
+                assistant_link=messaging.assistant_link(settings, connection, lead),
+                previous_message=previous,
+            )
+        except LLM_ERRORS as exc:
+            await run.step(
+                StepType.ERROR, "outreach.draft_ai_error", output={"error": str(exc)}, lead_id=lead.id
+            )
+            run.output_summary = {"drafted": False}
+            raise AppError("ai_error", "The AI could not write a message right now. Try again.", 502) from exc
+        run.output_summary = {"drafted": True, "purpose": purpose.value}
+        return DraftResult(
+            text=draft.text, rationale=draft.rationale, purpose=purpose.value, run_id=run.run_id
+        )
