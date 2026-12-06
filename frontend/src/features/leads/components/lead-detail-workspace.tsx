@@ -44,6 +44,29 @@ import { ContactTypeValues, LeadStatusValues, type ContactType, type LeadStatus 
 import { cn } from "@/lib/utils";
 import { DELETE_LEAD_BUTTON_CLASS, DeleteLeadDialog } from "./delete-lead-dialog";
 
+/** Statuses of a message the background worker has not sent yet. */
+const PENDING_SEND = ["queued", "approved"];
+const SEND_POLL_MS = 3000;
+const SEND_POLL_TRIES = 20; // about a minute
+
+/** Why a message was not sent, in words the owner can act on. */
+const SEND_ERRORS: Record<string, string> = {
+  window_closed: "WhatsApp's 24h window is closed. Send it from your own WhatsApp instead.",
+  channel_not_connected: "WhatsApp is not connected. Connect it in Settings → Channels.",
+  demo_whitelist_empty: "Demo mode is on and no test phone is set. Add one in Settings.",
+  not_on_whatsapp: "This number is not on WhatsApp.",
+  no_mobile: "This lead has no mobile number.",
+  opted_out: "This lead opted out.",
+  agent_paused: "The AI agent is paused for this lead.",
+  daily_cap_reached: "Today's sending limit is reached. It is sent tomorrow.",
+  outside_quiet_hours: "Outside your sending hours. It goes out at the next allowed time.",
+};
+
+function sendErrorText(code: string | null): string {
+  if (!code) return "WhatsApp did not accept the message.";
+  return SEND_ERRORS[code] ?? `WhatsApp did not accept the message (${code.replace(/_/g, " ")}).`;
+}
+
 export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   const router = useRouter();
   const [lead, setLead] = useState<LeadDetailOut | null>(null);
@@ -106,6 +129,57 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
   useEffect(() => {
     void Promise.resolve().then(() => loadLead());
   }, [loadLead]);
+
+  // After "Send", the server queues the message and its background worker sends it a few seconds later.
+  // Follow it until it is sent or fails, so the page never stays on "queued" and shows why a send failed.
+  const [watchSendId, setWatchSendId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!watchSendId) return;
+    let cancelled = false;
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      void api
+        .get<LeadDetailOut>(`/leads/${leadId}`, { suppressUnauthorizedRedirect: true })
+        .then((res) => {
+          if (cancelled) return;
+          setLead(res);
+          const sent = res.messages?.find((m) => m.id === watchSendId);
+          if (sent && !PENDING_SEND.includes(sent.status)) {
+            window.clearInterval(timer);
+            setWatchSendId(null);
+            if (sent.status === "sent" || sent.status === "delivered" || sent.status === "read") {
+              setError(null);
+              setMessage(
+                sent.redirected_to
+                  ? `Sent. Demo mode is on, so it went to your test phone ${sent.redirected_to}, not the lead.`
+                  : "Sent on WhatsApp.",
+              );
+            } else {
+              setMessage(null);
+              setError(`Not sent: ${sendErrorText(sent.error)}`);
+            }
+          } else if (sent?.error === "outside_quiet_hours") {
+            window.clearInterval(timer);
+            setWatchSendId(null);
+            setMessage(sendErrorText(sent.error));
+          } else if (tries >= SEND_POLL_TRIES) {
+            window.clearInterval(timer);
+            setWatchSendId(null);
+            setMessage(null);
+            setError(
+              "Still queued after a minute: the server's background worker has not picked it up. " +
+                "Check that the worker is running on the server.",
+            );
+          }
+        })
+        .catch(() => undefined);
+    }, SEND_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [watchSendId, leadId]);
 
   async function handleStatusChange(nextStatus: LeadStatus) {
     if (!lead || nextStatus === lead.status) return;
@@ -219,7 +293,8 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
         }
       } else {
         whatsappTab?.close();
-        setMessage("Message queued.");
+        setMessage("Sending through your WhatsApp…");
+        setWatchSendId(created.id);
       }
     } catch (err) {
       whatsappTab?.close();
@@ -790,11 +865,29 @@ export function LeadDetailWorkspace({ leadId }: { leadId: string }) {
                           <span className="font-semibold capitalize">
                             {m.author} · {m.direction}
                           </span>
-                          <span className="capitalize">{m.status.replace(/_/g, " ")}</span>
+                          <span className="flex items-center gap-1 capitalize">
+                            {isOutbound && PENDING_SEND.includes(m.status) && (
+                              <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                            )}
+                            {m.status.replace(/_/g, " ")}
+                          </span>
                         </div>
                         <AutoDirText as="p" className="whitespace-pre-wrap leading-relaxed">
                           {m.body}
                         </AutoDirText>
+                        {isOutbound && (m.status === "failed" || m.status === "blocked") && (
+                          <p role="alert" className="mt-1.5 text-[11px] font-medium text-destructive">
+                            Not sent: {sendErrorText(m.error)}
+                          </p>
+                        )}
+                        {isOutbound && m.status === "queued" && m.error === "outside_quiet_hours" && (
+                          <p className="mt-1.5 text-[11px] text-muted-foreground">{sendErrorText(m.error)}</p>
+                        )}
+                        {isOutbound && m.redirected_to && (
+                          <p className="mt-1.5 text-[11px] text-muted-foreground">
+                            Demo mode: sent to your test phone {m.redirected_to}, not the lead.
+                          </p>
+                        )}
                         <p className="mt-1 text-[10px] text-muted-foreground">
                           {new Date(m.sent_at ?? m.created_at).toLocaleString()}
                         </p>
