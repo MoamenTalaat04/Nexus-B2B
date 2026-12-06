@@ -179,3 +179,53 @@ def test_lead_and_previous_message_are_wrapped_safely() -> None:
     )
     assert request.count("</lead>") == 1 and request.count("</previous_message>") == 1
     assert request.index("</lead>") < request.index("<previous_message>")
+
+
+# ------------------------------------------------------------------------------------- wording (prompt @4)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "إحنا بنوفر تشكيلة جاهزة مع تكامل API للمخزون. تحب نبعتلك؟",
+        "We have a dashboard for your stock. Interested?",
+        "عندنا سيستم بيحدّث الموديلات. تحب تشوفها؟",
+    ],
+)
+def test_technical_words_are_rejected(text: str) -> None:
+    assert any("technical word" in p for p in mp.text_problems(text))
+
+
+def test_plain_wording_passes() -> None:
+    assert mp.text_problems("أهلاً بحضرتك، بننزّل موديلات جديدة كل أسبوع. تحب أبعتلك الصور؟") == []
+
+
+async def test_a_message_with_jargon_is_retried_with_the_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    users = model_answers(
+        monkeypatch,
+        "أهلاً بحضرتك، عندنا تكامل API للمخزون. تحب نبعتلك؟",
+        "أهلاً بحضرتك، بننزّل موديلات جديدة كل أسبوع. تحب أبعتلك الصور؟",
+    )
+    result = await write(make_lead())
+    assert "API" not in result.text and "technical word" in users[1]
+    assert result.rationale == "fits"
+
+
+def test_the_signup_workspace_name_is_never_shown() -> None:
+    placeholder = PROFILE.model_copy(update={"company_name": "Moamen Talaat Workspace"})
+    assert mp.public_company_name(placeholder) is None
+    assert mp.public_company_name(PROFILE) == PROFILE.company_name
+    assert "Workspace" not in mp._context(placeholder, ICP_)
+    text = mp.fallback_text(placeholder, make_lead(), 400)
+    assert "Workspace" not in text and text.startswith("أهلاً محل نونو.")
+
+
+async def test_the_model_is_told_about_the_added_invite_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    users = model_answers(monkeypatch, "أهلاً بحضرتك، إحنا مصنع نور. تحب أبعتلك الصور؟")
+    result = await write(make_lead())
+    assert mp.INVITE_AR in users[0] and "don't mention them" in users[0]
+    assert result.text.endswith(LINK) and mp.INVITE_AR in result.text
+
+    users = model_answers(monkeypatch, "أهلاً بحضرتك، إحنا مصنع نور. تحب أبعتلك الصور؟")
+    await write(make_lead(), link=None)
+    assert mp.INVITE_AR not in users[0]

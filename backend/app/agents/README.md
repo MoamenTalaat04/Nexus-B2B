@@ -115,7 +115,7 @@ support a provider without an OpenAI-compatible endpoint, add a module in `app/a
 |---|---|---|---|
 | ICP builder (P1-3) | `icp_builder.py` / `prompts/icp_builder.md` (`icp_builder@1`) | `icp_builder.profile` → CompanyProfile, `icp_builder.icp` → ICP (SMART, medium) | `job_build_icp`, `POST /icp/generate` |
 | Query generator (P2-1) | `query_generator.py` / `prompts/query_generator.md` (`query_generator@1`) | `query_generator.plan` → QueryPlan (FAST, low) | B's sourcing job (P2-2); `recent_queries()` gives it `already_used` |
-| Message personalizer (P3-3) | `message_personalizer.py` / `prompts/message_personalizer.md` (`message_personalizer@3`) | `message_personalizer.opening` → PersonalizedOpening, `message_personalizer.assisted` → AssistedMessage (SMART, low) | `services/outreach.py` (job_outreach_tick); eval `message_quality` |
+| Message personalizer (P3-3) | `message_personalizer.py` / `prompts/message_personalizer.md` (`message_personalizer@4`) | `message_personalizer.opening` → PersonalizedOpening, `message_personalizer.assisted` → AssistedMessage (SMART, low) | `services/outreach.py` (job_outreach_tick); eval `message_quality` |
 | Reply classifier (P3-4) | `reply_classifier.py` / `prompts/reply_classifier.md` (`reply_classifier@2`) | `reply_classifier.classify` → ReplyClassification (FAST, low) | `workers/jobs/inbound.py`; eval `reply_classification` |
 | Reply agent (P3-4) | `reply_agent.py` / `prompts/reply_agent.md` (`reply_agent@3`) | `reply_agent.reply` tool loop (search_knowledge, get_company_offerings, escalate_to_human), fallback `reply_agent.reply_structured` (SMART, low) | `workers/jobs/inbound.py`; eval `reply_safety` |
 
@@ -123,7 +123,7 @@ The ICP builder is the reference example: one shared `cached_context`, untrusted
 after the model (the owner's settings win), a DECISION step that records what the guardrails changed, and mock
 fixtures in `tests/fixtures/llm/icp_builder.*.json` that the UI (P1-4) and teammates can rely on.
 
-### Outreach messages (message personalizer @3)
+### Outreach messages (message personalizer @4)
 
 - The prompt builds every message the same way: greeting, who we are, one true detail about the lead (category or
   area, never praise of its rating), one value sentence that answers the ICP pain point that best fits the lead
@@ -142,11 +142,21 @@ fixtures in `tests/fixtures/llm/icp_builder.*.json` that the UI (P1-4) and teamm
   case or spacing, cannot end its block.
 - A follow-up gets the last message we sent the lead as untrusted `<previous_message>` (read by
   `outreach._previous_outbound_body`, tenant-scoped), so it can refer back to it instead of being written blind.
-- Eval: `uv run poe eval message_quality` (15 fictional leads, 3 demo companies, a real assistant link unless the
+- @4 wording rules: no software words (`JARGON_RE`: API, integration, platform, dashboard, تكامل, سيستم, منصة…;
+  a message that uses one is retried with the reason), no other companies' brands unless the profile says the
+  company is an authorised seller, no delivery promises the profile does not state word for word, and no hook taken
+  from the ICP when the lead has no category or area. `public_company_name()` hides the sign-up default name
+  ("<name> Workspace") from the model and the fallback, which then describe the company instead of naming it.
+- The assistant link line now reads "ولو حابب تسأل عن الأسعار أو أي تفاصيل، كلّم المساعد بتاعنا هنا:", and when it
+  will be added the request tells the model so, so its own question asks something else (photos, who buys) instead
+  of offering the catalogue or prices twice.
+- Eval: `uv run poe eval message_quality` (18 fictional leads, 4 demo companies, a real assistant link unless the
   case says `no_link`) checks the 500-character contract, length, language, closing
-  question, no prices / links / invented numbers / rating praise / raw names / formal Arabic. `EVAL_JUDGE=1` adds an
+  question, no prices / links / invented numbers / rating praise / raw names / formal Arabic / software words /
+  the "Workspace" placeholder. `EVAL_JUDGE=1` adds an
   AI judge; `EVAL_PROMPT_FILE=old.md` runs another prompt version to compare. With the mock LLM every case gets the
-  same Arabic fixture, so the 3 English cases fail on language; only a live run measures the prompt.
+  same Arabic fixture, so the 3 English cases fail on language; only a live run (`USE_MOCK_LLM=false`) measures
+  the prompt. @4 live run (Dec 6): 18/18.
 
 ### Reply agent (@3)
 
