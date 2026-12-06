@@ -127,6 +127,7 @@ class LeadDetailOut(BaseModel):
     last_inbound_at: datetime | None
     created_at: datetime
     window_expires_at: datetime | None  # the 24h window; manual messages need it open
+    can_send_direct: bool = False  # a manual message goes out now: window open, or a QR-linked WhatsApp
     contacts: list[ContactOut]
     messages: list[MessageOut]
     history: list[HistoryOut]
@@ -256,6 +257,8 @@ async def lead_detail(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid
         .where(*where(Conversation))
         .order_by(Conversation.window_expires_at.desc().nulls_last())
     )
+    window_open = window is not None and window > datetime.now(UTC)
+    qr_linked = messaging.is_qr_linked(await messaging.get_whatsapp_connection(session, tenant_id))
     return LeadDetailOut(
         id=lead.id,
         name=lead.name,
@@ -280,6 +283,7 @@ async def lead_detail(session: AsyncSession, tenant_id: uuid.UUID, lead_id: uuid
         last_inbound_at=lead.last_inbound_at,
         created_at=lead.created_at,
         window_expires_at=window,
+        can_send_direct=window_open or qr_linked,
         contacts=[
             ContactOut(
                 id=c.id,
@@ -588,9 +592,10 @@ async def send_manual_message(
     body = data.body.strip()
     link: str | None = None
     kind = MessageKind.TEXT
-    if window is None or window <= now:
+    qr_linked = messaging.is_qr_linked(await messaging.get_whatsapp_connection(session, tenant_id))
+    if (window is None or window <= now) and not qr_linked:
         # WhatsApp allows free text through the Cloud API only within 24h of the lead's last message, so the
-        # owner sends this one from their own WhatsApp (assisted).
+        # owner sends this one from their own WhatsApp (assisted). A QR-linked number has no such window.
         tenant_settings = await get_settings_for(session, tenant_id)
         link, link_error = await messaging.wa_link_for(session, tenant_settings, lead, body)
         if link is None:

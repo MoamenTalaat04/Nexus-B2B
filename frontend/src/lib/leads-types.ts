@@ -113,6 +113,7 @@ export interface LeadDetailOut {
   last_inbound_at?: string | null;
   created_at?: string;
   window_expires_at?: string | null;
+  can_send_direct?: boolean; // the 24h window is open, or the WhatsApp is linked by QR code
   contacts: LeadContactOut[];
   messages?: LeadMessageOut[];
   history?: LeadHistoryOut[];
